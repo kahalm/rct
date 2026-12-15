@@ -289,16 +289,16 @@
 
         <!-- ===== Kapitel-Review (Breakdown-Video) =====
              NUR an der LETZTEN Stellung des Kapitels (User-Entscheid: nicht auf der Startseite).
-             Trial-Stellungen (ohne Kapitel) haben das feste Trial-Video; Kapitel zeigen ihr im
-             Authoring hinterlegtes Video — ohne hinterlegtes Video kein Block. -->
-        @if (isLastInChapter && reviewVideoUrl) {
-          <mat-card class="calc-video-review" [class.calc-video-review--ready]="chapterAllChosen">
+             Das Video kommt vom eigenen Server; den YouTube-Link bekommen nur Admins. Ohne
+             hinterlegtes Video kein Block. -->
+        @if (isLastInChapter && position && reviewSummary?.hasVideo) {
+          <mat-card class="calc-video-review" [class.calc-video-review--ready]="chapterAllChosen"
+                    [class.calc-video-review--open]="!!reviewVideo.src">
             <mat-card-content>
               <h3 class="calc-video-title"><mat-icon>smart_display</mat-icon> {{ 'calc.videoReview.title' | translate }}</h3>
               <p>{{ (chapterAllChosen ? 'calc.videoReview.ready' : 'calc.videoReview.later') | translate }}</p>
-              <a mat-stroked-button [href]="reviewVideoUrl" target="_blank" rel="noopener">
-                <mat-icon>open_in_new</mat-icon> {{ 'calc.videoReview.watch' | translate }}
-              </a>
+              <app-chapter-video #reviewVideo [positionId]="position.id"
+                                 [youtubeUrl]="reviewSummary?.videoUrl ?? null" (played)="stopTraining()" />
             </mat-card-content>
           </mat-card>
         }

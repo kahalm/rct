@@ -1,6 +1,6 @@
 // Single-Source der App-Version (Konvention aus RookHub übernommen: environment.ts re-exportiert
 // APP_VERSION von hier; im Changelog nur typografische Anführungszeichen „…" verwenden).
-export const APP_VERSION = '0.9.2';
+export const APP_VERSION = '0.10.0';
 
 export interface ChangelogEntry {
   version: string;
@@ -10,6 +10,9 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '0.10.0', date: '2026-12-15', changes: [
+    { en: 'The breakdown video now plays right on the page at the last position of each chapter — no more detour to YouTube. If a new video is not there yet, a short note says so. Starting the video stops the training clock.' },
+  ] },
   { version: '0.9.2', date: '2026-09-21', changes: [
     { en: 'The „Analyze" button now opens the RookHub analysis board (with its engine) instead of an external site — no extra account needed.' },
   ] },

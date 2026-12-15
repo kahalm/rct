@@ -52,7 +52,12 @@ services:
       Email__FromAddress: ${EMAIL_FROM_ADDRESS:-}
       Email__FromName: ${EMAIL_FROM_NAME:-Real Chess Training}
       Email__UseStartTls: ${EMAIL_USE_STARTTLS:-true}
+      # Lokale Review-Videos: an, sobald VIDEOS_HOST_DIR gesetzt ist (leer = Funktion aus).
+      Videos__Path: ${VIDEOS_HOST_DIR:+/videos}
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+    volumes:
+      # Ohne VIDEOS_HOST_DIR hängt hier nur ein leeres Volume.
+      - "${VIDEOS_HOST_DIR:-rct-videos}:/videos:ro"
     ports:
       - "${API_EXTERNAL_PORT:-5080}:8080"
     healthcheck:
@@ -76,6 +81,7 @@ services:
 
 volumes:
   rct-db-data:
+  rct-videos:
 
 networks:
   rct:

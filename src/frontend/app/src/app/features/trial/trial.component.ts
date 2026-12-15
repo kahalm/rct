@@ -15,8 +15,6 @@ import { GuidelinesDialogComponent, GuidelinesDialogData } from './guidelines-di
 
 /** Feste Buch-Id des Trial-Kalkulationsbuchs (vom RctSeeder als erstes Buch angelegt). */
 export const TRIAL_BOOK_ID = 1;
-/** Breakdown-Video zum Trial (Review-Schritt der Guidelines). */
-export const TRIAL_VIDEO_URL = 'https://www.youtube.com/watch?v=EgDwm7AOLTg';
 /** Produktseite des vollen Programms (Next Level Chess). */
 export const PRODUCT_URL = 'https://nextlevelchess.kit.com/products/real-chess-training';
 

@@ -47,8 +47,11 @@ public class CalcChapterSummaryDto
     public int TreeCount { get; set; }
     /// <summary>Stellungen mit Festlegung (<c>ChosenSan</c> gesetzt).</summary>
     public int ChosenCount { get; set; }
-    /// <summary>Review-Video des Kapitels (nur gesetzt, wenn der User das Kapitel sieht) —
-    /// der Trainer zeigt es an der LETZTEN Stellung des Kapitels.</summary>
+    /// <summary>Hat das Kapitel ein Review-Video? Der Trainer zeigt es an der LETZTEN Stellung;
+    /// die Adresse kommt aus <c>GET positions/{id}/video</c>.</summary>
+    public bool HasVideo { get; set; }
+    /// <summary>YouTube-Adresse — NUR für Admins; bei allen anderen fehlt das Feld ganz.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? VideoUrl { get; set; }
     /// <summary>Stellungen mit vergebener Selbstbewertung (<c>Grade != null</c>).</summary>
     public int RatedCount { get; set; }
@@ -215,6 +218,27 @@ public class CalcPositionStateDto
     public int? Grade { get; set; }
     /// <summary>Die daraus abgeleiteten Punkte (<c>null</c>, solange unbewertet).</summary>
     public int? Points { get; set; }
+}
+
+/// <summary>Stand eines Review-Videos.</summary>
+public enum ChapterVideoStatus
+{
+    /// <summary>Das Kapitel hat kein Video.</summary>
+    None,
+    /// <summary>Datei ist da, <see cref="ChapterVideoDto.Url"/> ist gesetzt.</summary>
+    Ready,
+    /// <summary>Video ist hinterlegt, die Datei aber noch nicht geladen.</summary>
+    Preparing,
+    /// <summary>Kein Videoordner eingerichtet/erreichbar oder keine YouTube-Adresse hinterlegt.</summary>
+    Unavailable,
+}
+
+/// <summary>Review-Video zu einem Kapitel: Stand + befristete Adresse für das Video-Element.</summary>
+public class ChapterVideoDto
+{
+    public ChapterVideoStatus Status { get; set; }
+    public string? Url { get; set; }
+    public DateTime? ExpiresAt { get; set; }
 }
 
 /// <summary>Kapitel-Authoring (Admin): Kapitelname + Memo-Text (eine FEN je Zeile, RookHub-Format).</summary>

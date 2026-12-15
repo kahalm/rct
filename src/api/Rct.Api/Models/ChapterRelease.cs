@@ -30,7 +30,8 @@ public class ChapterRelease
     public DateTime? TesterReleaseAt { get; set; }
 
     /// <summary>Breakdown-/Review-Video des Kapitels (YouTube-URL) — erscheint im Trainer an der
-    /// LETZTEN Stellung des Kapitels; null = kein Review-Block fuer dieses Kapitel.</summary>
+    /// LETZTEN Stellung des Kapitels; null = kein Review-Block fuer dieses Kapitel. Abgespielt wird
+    /// die lokale Datei mit derselben Id (VideoService); die Adresse selbst sehen NUR Admins.</summary>
     [MaxLength(500)]
     public string? VideoUrl { get; set; }
 }

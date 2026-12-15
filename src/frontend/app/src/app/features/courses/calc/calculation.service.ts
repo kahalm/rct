@@ -31,7 +31,9 @@ export interface CalcPositionListItem {
 export interface CalcChapterSummary {
   /** null = Sammelgruppe „ohne Kapitel". */
   chapter: string | null;
-  /** Review-Video des Kapitels (nur geliefert, wenn der User das Kapitel sieht). */
+  /** Hat das Kapitel ein Review-Video? */
+  hasVideo?: boolean;
+  /** YouTube-Adresse des Review-Videos — der Server schickt sie NUR an Admins. */
   videoUrl?: string | null;
   /** Zahl der BEWERTETEN Stellungen des Kapitels (>0 ⇒ „vom Nutzer bewertet"). */
   ratedCount?: number;
@@ -132,6 +134,15 @@ export interface CalcPublicBook {
   positions: CalcPublicPosition[];
 }
 
+export type ChapterVideoStatus = 'None' | 'Ready' | 'Preparing' | 'Unavailable';
+
+/** Review-Video vom eigenen Server: Stand + befristete Adresse (nur bei `Ready`). */
+export interface ChapterVideo {
+  status: ChapterVideoStatus;
+  url: string | null;
+  expiresAt: string | null;
+}
+
 /**
  * Was der Kalkulations-Modus vom Speicher braucht — mehr nicht. Es gibt zwei Umsetzungen:
  * {@link CalculationService} (angemeldet, Server) und `LocalCalculationBackend` (anonym,
@@ -169,6 +180,11 @@ export class CalculationService implements CalcBackend {
 
   getPosition(bookPuzzleId: number): Observable<CalcPosition> {
     return this.http.get<CalcPosition>(`/api/calculations/positions/${bookPuzzleId}`);
+  }
+
+  /** Review-Video zum Kapitel dieser Stellung; jeder Aufruf stellt eine frische Adresse aus. */
+  getChapterVideo(bookPuzzleId: number): Observable<ChapterVideo> {
+    return this.http.get<ChapterVideo>(`/api/calculations/positions/${bookPuzzleId}/video`);
   }
 
   saveTree(bookPuzzleId: number, treeJson: string): Observable<CalcTreeSaved> {

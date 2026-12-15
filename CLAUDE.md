@@ -13,7 +13,8 @@ Projekt mit **genau einem Feature**: dem Kalkulations-Trial.
 4. Die Stellungen laufen im **exakten RookHub-Kalkulationsmodus** (wie der Noel-Kurs): interaktives Brett
    ohne Lösung, Nutzer legt EINE Linie/Festlegung an, Trainingszeit läuft, Selbstbewertung danach.
    45-Minuten-Timer über alle Stellungen (Guidelines: „Hard stop").
-5. **Review-Schritt am Ende: das Breakdown-Video** (YouTube).
+5. **Review-Schritt am Ende: das Breakdown-Video** — vom eigenen Server, YouTube-Link nur für Admins
+   (siehe „Review-Videos").
 
 ## Stack (voller RookHub-Klon)
 
@@ -35,7 +36,20 @@ rn1qkb1r/ppp1pppp/8/3n1b2/8/4PN2/PP1P1PPP/RNBQKB1R w KQkq - 0 1
 2r2rk1/2qnbppp/p2p1n2/1p2pP2/4P3/PNNQB3/1PP3PP/1K1R3R w - - 0 1
 ```
 
-Breakdown-Video: https://www.youtube.com/watch?v=EgDwm7AOLTg
+Breakdown-Video: https://www.youtube.com/watch?v=EgDwm7AOLTg (`CalculationService.TrialVideoUrl`)
+
+## Review-Videos (seit v0.10.0)
+
+- Alle sehen die **lokale Datei**; die YouTube-Adresse (`ChapterRelease.VideoUrl`) geht auch im JSON
+  **nur an Admins** — beim Ergänzen von Endpunkten beachten. Andere bekommen nur `hasVideo`.
+- Ordner: `Videos__Path` (leer = aus, Anzeige „not available"). In `compose.yml` per `VIDEOS_HOST_DIR`
+  in `.env`, nur lesend nach `/videos`. Zuordnung über `[<YouTube-Id>].mp4` am Dateinamen
+  (Unterordner ok, Symlinks nie); neue Dateien werden nach höchstens 30 s ohne Neustart gefunden.
+- `GET /api/calculations/positions/{id}/video` (angemeldet, Zugriffsprüfung wie die Stellung) liefert
+  Stand + signierte Adresse `/api/videos/{token}` (6 h, an Nutzer + Stellung + Video gebunden, eigener
+  aus `Jwt:Key` abgeleiteter Schlüssel, kein JWT). Zugriff wird beim Abspielen erneut geprüft.
+- `/api/videos/` hat einen eigenen Rate-Limit-Topf und eine eigene nginx-location (kein Puffern, kein
+  access_log, KEIN `add_header` darin). Der Service Worker wird per `?ngsw-bypass` umgangen.
 
 ## Guidelines-Text (Trial-Erklärseite)
 

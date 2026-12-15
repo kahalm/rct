@@ -88,6 +88,8 @@ try
     // Services
     builder.Services.AddScoped<AuthService>();
     builder.Services.AddScoped<CalculationService>();
+    builder.Services.AddSingleton<VideoLibrary>();
+    builder.Services.AddScoped<VideoService>();
     builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
     builder.Services.AddScoped<PasswordResetService>();
     builder.Services.AddScoped<ProfileService>();
@@ -121,15 +123,21 @@ try
     // Rate limiting: globaler Per-IP-Limiter + strengere Per-IP-Policy "auth" für Login/Register.
     builder.Services.AddRateLimiter(options =>
     {
+        // Videos zählen in einem EIGENEN, größeren Topf: Spulen löst viele Range-Anfragen aus und
+        // würde sonst das Video abwürgen und nebenbei das Speichern im Trainer blockieren.
         options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-            RateLimitPartition.GetFixedWindowLimiter(
-                partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        {
+            var ip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var isVideo = context.Request.Path.StartsWithSegments("/api/videos");
+            return RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: isVideo ? "video:" + ip : ip,
                 factory: _ => new FixedWindowRateLimiterOptions
                 {
-                    PermitLimit = 100,
+                    PermitLimit = isVideo ? 600 : 100,
                     Window = TimeSpan.FromMinutes(1),
                     QueueLimit = 0
-                }));
+                });
+        });
         // Die benannte Policy MUSS pro Client-IP partitionieren (wie der GlobalLimiter), sonst
         // wäre sie ein EINZIGER globaler Bucket (Login/Register-DoS + kein Pro-IP-Brute-Force-Schutz).
         static RateLimitPartition<string> PerIpFixedWindow(HttpContext ctx, int permit) =>

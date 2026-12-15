@@ -42,6 +42,10 @@ public class CalculationService
     /// Der Inhalt ist für den Server opak — nur die Länge wird geprüft.</summary>
     public const int MaxSecondsTokenLength = 64;
 
+    /// <summary>Review-Video der kapitel-losen Trial-Stellungen. Die Adresse geht nur an Admins,
+    /// alle anderen bekommen die lokale Datei (siehe <see cref="VideoService"/>).</summary>
+    public const string TrialVideoUrl = "https://www.youtube.com/watch?v=EgDwm7AOLTg";
+
     private readonly AppDbContext _db;
 
     public CalculationService(AppDbContext db) => _db = db;
@@ -188,7 +192,7 @@ public class CalculationService
 
         // Review-Videos je Kapitel — nur fuer Kapitel, die der User ueberhaupt sieht (die
         // Summaries stammen aus den bereits GEFILTERTEN Positionen; unsichtbare Kapitel
-        // leaken so nichts).
+        // leaken so nichts). Die YouTube-Adresse selbst bekommen nur Admins.
         var videos = await _db.ChapterReleases
             .Where(r => r.BookId == bookId && r.VideoUrl != null)
             .Select(r => new { r.Chapter, r.VideoUrl })
@@ -196,7 +200,14 @@ public class CalculationService
         foreach (var v in videos)
         {
             var sum = chapters.FirstOrDefault(c => c.Chapter == v.Chapter);
-            if (sum != null) sum.VideoUrl = v.VideoUrl;
+            if (sum == null) continue;
+            sum.HasVideo = true;
+            if (isAdmin) sum.VideoUrl = v.VideoUrl;
+        }
+        if (chapters.FirstOrDefault(c => c.Chapter == null) is { } trial)
+        {
+            trial.HasVideo = true;
+            if (isAdmin) trial.VideoUrl = TrialVideoUrl;
         }
 
         return new CalcBookDto
@@ -288,6 +299,24 @@ public class CalculationService
             Grade = tree?.Grade,
             Points = tree?.Grade is int grade ? CalculationGrades.PointsFor(grade) : null,
         };
+    }
+
+    /// <summary>YouTube-Adresse des Review-Videos zum Kapitel dieser Stellung (Trial = festes
+    /// Video); <c>null</c> = kein Video. Zugriff wie bei <see cref="GetPositionAsync"/>. NUR intern
+    /// verwenden — die Adresse darf nicht an Nicht-Admins hinaus.</summary>
+    /// <exception cref="KeyNotFoundException">Unbekannt oder für den User nicht sichtbar.</exception>
+    public async Task<string?> GetReviewVideoUrlAsync(int userId, int bookPuzzleId, bool isAdmin,
+        CancellationToken ct = default)
+    {
+        var puzzle = await _db.BookPuzzles.Where(bp => bp.Id == bookPuzzleId)
+            .Select(bp => new { bp.BookId, bp.Chapter }).FirstOrDefaultAsync(ct)
+            ?? throw new KeyNotFoundException("Position not found.");
+        await EnsureBookAccessAsync(puzzle.BookId, ct);
+        await EnsureChapterAccessAsync(userId, isAdmin, puzzle.BookId, puzzle.Chapter, ct);
+        if (string.IsNullOrWhiteSpace(puzzle.Chapter)) return TrialVideoUrl;
+        return await _db.ChapterReleases
+            .Where(r => r.BookId == puzzle.BookId && r.Chapter == puzzle.Chapter)
+            .Select(r => r.VideoUrl).FirstOrDefaultAsync(ct);
     }
 
     /// <summary>

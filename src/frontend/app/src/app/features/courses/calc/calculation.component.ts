@@ -22,6 +22,7 @@ import { VisibilityStopwatch } from '../../puzzles/visibility-stopwatch';
 import { PreferencesService } from '../../../core/preferences.service';
 import { SnackbarService } from '../../../core/snackbar.service';
 import { CalcLinesComponent } from './calc-lines.component';
+import { ChapterVideoComponent } from './chapter-video.component';
 import {
   CALC_EVALS, CALC_GLYPHS, CalcEval, CalcGlyph, CalcNode, CalcTree, evalNameKey, glyphNameKey,
   addMove, createTree, deserializeTree, findNode, isEmpty, lines, pathToRoot,
@@ -34,7 +35,7 @@ import {
   mergeReviewPatch, newSecondsToken, normalizeGrade, sumPoints, sumSeconds,
 } from './calc-review.util';
 import {
-  CalcBackend, CalcBook, CalcPosition, CalcPositionListItem, CalcReviewSaved, CalculationService,
+  CalcBackend, CalcBook, CalcChapterSummary, CalcPosition, CalcPositionListItem, CalcReviewSaved, CalculationService,
 } from './calculation.service';
 import { LocalCalculationBackend } from './calc-local.backend';
 import { CalcGradeDialogComponent, CalcGradeDialogResult } from './calc-grade-dialog.component';
@@ -42,7 +43,6 @@ import { CalcSettingsDialogComponent } from './calc-settings-dialog.component';
 import { CalcTimelimitDialogComponent } from './calc-timelimit-dialog.component';
 import { fullscreenSupported, isFullscreen, onFullscreenChange, toggleFullscreen } from '../../../shared/fullscreen/fullscreen.util';
 import { GuidelinesDialogComponent, GuidelinesDialogData } from '../../trial/guidelines-dialog.component';
-import { TRIAL_VIDEO_URL } from '../../trial/trial.component';
 import {
   CalcTimerDialogComponent, CalcTimerDialogData, CalcTimerDialogResult,
 } from './calc-timer-dialog.component';
@@ -123,7 +123,7 @@ function normChapter(value: string | null | undefined): string {
     CommonModule, FormsModule, MatButtonModule, MatCardModule, MatIconModule, MatFormFieldModule,
     MatSelectModule, MatMenuModule, MatProgressSpinnerModule, MatTooltipModule, TranslatePipe,
     RouterLink,
-    PuzzleBoardComponent, CalcLinesComponent,
+    PuzzleBoardComponent, CalcLinesComponent, ChapterVideoComponent,
   ],
   templateUrl: './calculation.component.html',
   styleUrls: ['./calculation.component.scss'],
@@ -1275,14 +1275,13 @@ export class CalculationComponent implements OnInit, OnDestroy {
     return this.positionCount > 0 && this.chapterPositions.every(p => !!p.chosenSan);
   }
 
-  /** Review-Video des aktuellen Kapitels: Trial (ohne Kapitel) = festes Breakdown-Video,
-   *  Kapitel = im Authoring hinterlegte URL (null = kein Review-Block).
+  /** Server-Zusammenfassung des aktuellen Kapitels — sagt, ob es ein Review-Video hat
+   *  (`hasVideo`), und trägt bei Admins zusätzlich die YouTube-Adresse.
    *  ROHER Kapitelname der Gruppe — chapterName ist der ANZEIGEname und liefert für die
    *  kapitel-lose Gruppe „(no chapter)", nie leer. */
-  get reviewVideoUrl(): string | null {
+  get reviewSummary(): CalcChapterSummary | null {
     const raw = this.chapter?.chapter || null;
-    if (!raw) return TRIAL_VIDEO_URL;
-    return this.book?.chapters?.find(c => c.chapter === raw)?.videoUrl ?? null;
+    return this.book?.chapters?.find(c => (c.chapter || null) === raw) ?? null;
   }
   get whiteToMoveAtCursor(): boolean { return whiteToMove(this.cursorFen || this.startFen); }
 
@@ -1651,7 +1650,8 @@ export class CalculationComponent implements OnInit, OnDestroy {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target as HTMLElement | null;
     const tag = target?.tagName?.toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+    // Im Review-Video spulen die Pfeiltasten.
+    if (tag === 'video' || tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
 
     switch (event.key) {
       case 'ArrowLeft': this.goBack(); break;
