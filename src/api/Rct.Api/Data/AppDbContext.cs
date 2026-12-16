@@ -12,6 +12,7 @@ public class AppDbContext : DbContext
     public DbSet<Book> Books => Set<Book>();
     public DbSet<BookPuzzle> BookPuzzles => Set<BookPuzzle>();
     public DbSet<CalculationTree> CalculationTrees => Set<CalculationTree>();
+    public DbSet<TrainingDay> TrainingDays => Set<TrainingDay>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     public DbSet<ChapterRelease> ChapterReleases => Set<ChapterRelease>();
 
@@ -38,6 +39,12 @@ public class AppDbContext : DbContext
              .WithMany(b => b.Puzzles)
              .HasForeignKey(bp => bp.BookId)
              .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TrainingDay>(e =>
+        {
+            e.HasIndex(d => new { d.UserId, d.Day }).IsUnique();
+            e.HasOne(d => d.User).WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<ChapterRelease>(e =>

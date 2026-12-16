@@ -301,6 +301,37 @@ namespace Rct.Api.Migrations
                     b.ToTable("PasswordResetTokens");
                 });
 
+            modelBuilder.Entity("Rct.Api.Models.TrainingDay", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Seconds")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("SyncedRookHubUserId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SyncedSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Day")
+                        .IsUnique();
+
+                    b.ToTable("TrainingDays");
+                });
+
             modelBuilder.Entity("Rct.Api.Models.BookPuzzle", b =>
                 {
                     b.HasOne("Rct.Api.Models.Book", "Book")
@@ -351,6 +382,17 @@ namespace Rct.Api.Migrations
                 });
 
             modelBuilder.Entity("Rct.Api.Models.PasswordResetToken", b =>
+                {
+                    b.HasOne("Rct.Api.Models.AppUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Rct.Api.Models.TrainingDay", b =>
                 {
                     b.HasOne("Rct.Api.Models.AppUser", "User")
                         .WithMany()

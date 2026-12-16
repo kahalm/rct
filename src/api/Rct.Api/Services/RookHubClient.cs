@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 
 namespace Rct.Api.Services;
 
-/// <summary>Die zwei Server-zu-Server-Aufrufe an RookHub (dort <c>RctConnectController</c>). Jede Antwort, die RookHub
+/// <summary>Die Server-zu-Server-Aufrufe an RookHub (dort <c>RctConnectController</c>). Jede Antwort, die RookHub
 /// nicht eindeutig gibt (nicht erreichbar, 429, 5xx, falsches Geheimnis), ist „unbekannt" — nie „kein Recht".</summary>
 public class RookHubClient(HttpClient http, IConfiguration config, ILogger<RookHubClient> logger)
 {
@@ -46,6 +46,27 @@ public class RookHubClient(HttpClient http, IConfiguration config, ILogger<RookH
         catch (Exception ex) when (IsTransport(ex, ct))
         {
             logger.LogWarning("RookHub: access check failed ({Error})", ex.GetType().Name);
+        }
+        return null;
+    }
+
+    public sealed record TrainingEntry(int UserId, DateOnly Day, int Seconds);
+    private sealed record TrainingResult(List<int>? IgnoredUsers);
+
+    /// <summary>Rechenzeit als Tagessummen melden. Rückgabe: Konten, die RookHub nicht übernommen hat; <c>null</c> = nichts
+    /// übernommen (nicht erreichbar, falsches Geheimnis, Schnittstelle noch nicht da).</summary>
+    public async Task<IReadOnlyCollection<int>?> SendTrainingAsync(IReadOnlyCollection<TrainingEntry> days, CancellationToken ct)
+    {
+        try
+        {
+            using var res = await PostAsync("training", new { days }, ct);
+            if (res.StatusCode == HttpStatusCode.OK && await res.Content.ReadFromJsonAsync<TrainingResult>(ct) is { } result)
+                return result.IgnoredUsers ?? [];
+            logger.LogWarning("RookHub: training time answered {Status}", (int)res.StatusCode);
+        }
+        catch (Exception ex) when (IsTransport(ex, ct))
+        {
+            logger.LogWarning("RookHub: training time not sent ({Error})", ex.GetType().Name);
         }
         return null;
     }

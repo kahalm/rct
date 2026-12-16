@@ -48,11 +48,13 @@ public class CalculationService
 
     private readonly AppDbContext _db;
     private readonly RookHubAccessService _rookHub;
+    private readonly TimeProvider _clock;
 
-    public CalculationService(AppDbContext db, RookHubAccessService rookHub)
+    public CalculationService(AppDbContext db, RookHubAccessService rookHub, TimeProvider? clock = null)
     {
         _db = db;
         _rookHub = rookHub;
+        _clock = clock ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -359,13 +361,16 @@ public class CalculationService
         catch (JsonException) { throw new ArgumentException("Tree is not valid JSON."); }
         ValidateMeta(dto);
 
-        var (tree, _) = await UpsertAsync(userId, bookPuzzleId, isAdmin, createIfMissing: true, ct);
-        var now = DateTime.UtcNow;
-        tree!.TreeJson = json;
-        tree.UpdatedAt = now;
-        ApplyMeta(tree, dto);
-        await _db.SaveChangesAsync(ct);
-        return State(tree);
+        var bookId = await EnsurePositionAccessAsync(userId, bookPuzzleId, isAdmin, ct);
+        return await InUserTransactionAsync(userId, async () =>
+        {
+            var (tree, _) = await UpsertAsync(userId, bookId, bookPuzzleId, ct);
+            tree.TreeJson = json;
+            tree.UpdatedAt = DateTime.UtcNow;
+            await ApplyAndBookAsync(tree, dto, ct);
+            await _db.SaveChangesAsync(ct);
+            return State(tree);
+        }, ct);
     }
 
     /// <summary>
@@ -381,29 +386,72 @@ public class CalculationService
         ValidateMeta(dto);
         // Ohne bestehende Zeile wird nur dann eine angelegt, wenn der Aufruf wirklich etwas ändert
         // (ein leerer PATCH soll keine Karteileichen erzeugen).
-        var (tree, existed) = await UpsertAsync(userId, bookPuzzleId, isAdmin, createIfMissing: true, ct);
-        var changed = ApplyMeta(tree!, dto);
-        if (!existed && !changed)
+        var bookId = await EnsurePositionAccessAsync(userId, bookPuzzleId, isAdmin, ct);
+        return await InUserTransactionAsync(userId, async () =>
         {
-            _db.CalculationTrees.Remove(tree!);       // frisch angelegt, aber nichts drin: verwerfen
-            return State(tree!);
-        }
-        if (changed) tree!.UpdatedAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
-        return State(tree!);
+            var (tree, existed) = await UpsertAsync(userId, bookId, bookPuzzleId, ct);
+            var changed = await ApplyAndBookAsync(tree, dto, ct);
+            if (!existed && !changed)
+            {
+                _db.CalculationTrees.Remove(tree);       // frisch angelegt, aber nichts drin: verwerfen
+                return State(tree);
+            }
+            if (changed) tree.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync(ct);
+            return State(tree);
+        }, ct);
     }
 
-    /// <summary>Holt die Zeile des Users zu einer Stellung (mit Zugriffsprüfung) oder legt sie an.
-    /// Rückgabe: die Zeile + ob sie schon existierte.</summary>
-    private async Task<(CalculationTree? Tree, bool Existed)> UpsertAsync(int userId, int bookPuzzleId,
-        bool isAdmin, bool createIfMissing, CancellationToken ct)
+    /// <summary>
+    /// Führt eine Schreibung in EINER Transaktion aus, je Konto nacheinander (Sperre auf der Kontozeile). Ohne die Sperre
+    /// läse eine Wiederholung, die schon ankommt, während die erste Anfrage noch speichert, die Idempotenz-Marke im alten
+    /// Stand, und zwei Stellungen zugleich überschrieben sich die Tagessumme.
+    /// <para>Zugriffsprüfungen gehören DAVOR: sie können RookHub fragen, und dessen Antwort schreibt über eine andere
+    /// Verbindung in dieselbe Kontozeile — hier drin wartete das auf sich selbst.</para>
+    /// </summary>
+    private Task<T> InUserTransactionAsync<T>(int userId, Func<Task<T>> work, CancellationToken ct) =>
+        _db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            _db.ChangeTracker.Clear();     // Wiederholung nach einem Verbindungsabbruch beginnt mit frischen Zeilen
+            await using var tx = await _db.Database.BeginTransactionAsync(ct);
+            await _db.Database.ExecuteSqlAsync($"SELECT Id FROM AppUsers WHERE Id = {userId} FOR UPDATE", ct);
+            var result = await work();
+            await tx.CommitAsync(ct);
+            return result;
+        });
+
+    /// <summary>Wendet die Trainings-Werte an und bucht die dabei WIRKLICH neu angerechneten Sekunden auf den heutigen UTC-Tag
+    /// (<see cref="TrainingDay"/>) — UTC, weil RookHub seine Trainingstage so schneidet.</summary>
+    private async Task<bool> ApplyAndBookAsync(CalculationTree tree, ICalcMetaInput dto, CancellationToken ct)
+    {
+        var before = tree.SecondsSpent;
+        var changed = ApplyMeta(tree, dto);
+        var added = tree.SecondsSpent - before;
+        if (added <= 0) return changed;
+
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var today = DateOnly.FromDateTime(now);
+        var day = await _db.TrainingDays.FirstOrDefaultAsync(d => d.UserId == tree.UserId && d.Day == today, ct);
+        if (day == null) _db.TrainingDays.Add(day = new TrainingDay { UserId = tree.UserId, Day = today });
+        day.Seconds = Math.Min(day.Seconds + added, TrainingDay.MaxSeconds);
+        return changed;
+    }
+
+    /// <summary>Darf der User diese Stellung bearbeiten? Sonst 404. Rückgabe: das Buch der Stellung.</summary>
+    private async Task<int> EnsurePositionAccessAsync(int userId, int bookPuzzleId, bool isAdmin, CancellationToken ct)
     {
         var puzzle = await _db.BookPuzzles.FirstOrDefaultAsync(bp => bp.Id == bookPuzzleId, ct)
             ?? throw new KeyNotFoundException("Position not found.");
         var bookId = puzzle.BookId;
         await EnsureBookAccessAsync(bookId, ct);
         await EnsureChapterAccessAsync(userId, isAdmin, bookId, puzzle.Chapter, ct);
+        return bookId;
+    }
 
+    /// <summary>Holt die Zeile des Users zu einer Stellung oder legt sie an.
+    /// Rückgabe: die Zeile + ob sie schon existierte.</summary>
+    private async Task<(CalculationTree Tree, bool Existed)> UpsertAsync(int userId, int bookId, int bookPuzzleId, CancellationToken ct)
+    {
         var tree = await _db.CalculationTrees
             .FirstOrDefaultAsync(t => t.UserId == userId && t.BookPuzzleId == bookPuzzleId, ct);
         if (tree != null)
@@ -412,7 +460,6 @@ public class CalculationService
             tree.BookId = bookId;
             return (tree, true);
         }
-        if (!createIfMissing) return (null, false);
 
         var now = DateTime.UtcNow;
         tree = new CalculationTree

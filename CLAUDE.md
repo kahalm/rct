@@ -69,6 +69,17 @@ Breakdown-Video: https://www.youtube.com/watch?v=EgDwm7AOLTg (`CalculationServic
   `AuthService.VerifyPassword`/`HasProof` prüfen, Adressen nur über `AppUser.RealEmail` zeigen oder anschreiben. Passwort
   setzen, E-Mail setzen und Konto löschen verlangen dort eine höchstens 10 min alte RookHub-Anmeldung.
 
+## Rechenzeit an RookHub (seit v0.12.0)
+
+- `CalculationService` bucht jede Schreibung in EINER Transaktion mit Sperre auf der Kontozeile (`InUserTransactionAsync`) und hält die
+  wirklich neu angerechneten Sekunden je Konto und **UTC-Tag** in `TrainingDays` fest. Zugriffsprüfungen gehören davor, nicht hinein
+  (sie schreiben über eine andere Verbindung in dieselbe Zeile). Alte Gesamtsummen sind bewusst nicht nachgebucht.
+- `RookHubTrainingSync` (Hintergrund, alle 2 min, bei Fehlern bis 1 h Pause) meldet offene Tage **verbundener** Konten als Tagessumme an
+  `POST /api/rct-connect/training`, mit demselben Geheimnis wie die Anmeldung. Das Speichern im Trainer wartet nie darauf.
+- Offen = `Seconds > SyncedSeconds`, also übersteht es Ausfälle und Neustarts; wer sich später verbindet, dessen Tage werden nachgeholt.
+  Ein gemeldeter Tag geht nie an ein anderes RookHub-Konto. Lehnt RookHub ein Konto ab, bleibt sein Tag offen (neuer Versuch nach 1 h).
+- Übertragen werden nur Konto-Nummer, Tag und Sekunden. Das Ansehen der Review-Videos wird nicht gemessen.
+
 ## Guidelines-Text (Trial-Erklärseite)
 
 > **The Goal:** Train your decision-making under pressure.
@@ -112,7 +123,8 @@ RookHub (master, 22.1) trägt dieselbe latente Bombe und lebt nur von TranslateP
 - Frontend: Node 24 (via `~/.local/bin`), `npx ng build` / `npx ng serve` (Proxy `/api`→`localhost:5080`).
 - JWT: `Jwt__Key` ≥ 32 Bytes Pflicht (Fail-fast beim Start).
 - CI: Push auf `main` → `:dev`-Images (ghcr.io/kahalm/rct-api|rct-frontend), Tag `v*` → `:latest`.
-  Gate ist vorerst Build-only (kein Test-Projekt) — bei Einführung von Tests `test.yml` umstellen.
+  Gate: Build + `tests/Rct.Api.Tests` gegen eine MariaDB. Lokal `RCT_TEST_MYSQL="server=127.0.0.1;port=…;user=root;password=…"` auf einen
+  Wegwerf-Container setzen (nie die Live-DB), dann `cd tests/Rct.Api.Tests && dotnet test`.
 - Versionskonvention wie RookHub: `src/environments/changelog.ts` (APP_VERSION, nur typografische „…").
 
 ## Status

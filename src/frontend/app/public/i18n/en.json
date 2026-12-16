@@ -138,12 +138,13 @@
     "rookhub": {
       "title": "RookHub account",
       "connectHint": "Connect your RookHub account to sign in here with it. Your progress stays in this account.",
+      "timeHint": "Your calculation time here also counts as training time in RookHub. Only the seconds per day are sent, together with your RookHub account number. No positions, moves or ratings.",
       "connect": "Connect RookHub account",
       "linked": "Connected. You can sign in with RookHub.",
       "linkedOnly": "Connected. You sign in with RookHub. To disconnect, set a password first.",
       "disconnect": "Disconnect",
-      "disconnectConfirm": "Disconnect your RookHub account? Course access that comes from RookHub ends.",
-      "disconnectConfirmSession": "Disconnect your RookHub account? Course access that comes from RookHub ends, and you sign in again with your username and password.",
+      "disconnectConfirm": "Disconnect your RookHub account? Course access that comes from RookHub ends, and no more training time is sent to RookHub.",
+      "disconnectConfirmSession": "Disconnect your RookHub account? Course access that comes from RookHub ends, no more training time is sent to RookHub, and you sign in again with your username and password.",
       "disconnected": "RookHub account disconnected.",
       "confirmHint": "This account has no password. To change the email address, set a password or delete the account, confirm with RookHub first.",
       "confirm": "Confirm with RookHub"

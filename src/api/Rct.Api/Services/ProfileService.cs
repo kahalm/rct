@@ -132,6 +132,7 @@ public class ProfileService
         // ExecuteDelete statt RemoveRange: die Baeume sind LONGTEXT — sie erst komplett in den
         // Speicher zu laden, nur um sie zu loeschen, ist unnoetig (Review-Finding).
         await _db.CalculationTrees.Where(t => t.UserId == userId).ExecuteDeleteAsync();
+        await _db.TrainingDays.Where(d => d.UserId == userId).ExecuteDeleteAsync();
         // Offene Reset-Tokens duerfen ein geloeschtes Konto nicht wiederbeleben.
         await _db.PasswordResetTokens.Where(t => t.UserId == userId).ExecuteDeleteAsync();
 

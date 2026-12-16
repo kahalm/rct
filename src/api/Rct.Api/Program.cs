@@ -108,6 +108,8 @@ try
         // Keiner Umleitung folgen: das Geheimnis ginge sonst an eine andere Adresse mit.
         .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
 
+    builder.Services.AddHostedService<RookHubTrainingSync>();
+
     // CORS — nur lokale Dev-Origins; KEIN AllowCredentials (Auth strikt über den Bearer-Header).
     builder.Services.AddCors(options =>
     {

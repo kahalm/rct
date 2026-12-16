@@ -103,6 +103,7 @@ import { extractHttpErrorMessage } from '../../core/http-error';
             @if (rookHubLinked) {
               <div class="profile-form">
                 <p class="hint">{{ (hasPassword ? 'profile.rookhub.linked' : 'profile.rookhub.linkedOnly') | translate }}</p>
+                <p class="hint">{{ 'profile.rookhub.timeHint' | translate }}</p>
                 @if (hasPassword) {
                   <button mat-stroked-button type="button" [disabled]="busyRookHub" (click)="disconnectRookHub()">{{ 'profile.rookhub.disconnect' | translate }}</button>
                 }
@@ -110,6 +111,7 @@ import { extractHttpErrorMessage } from '../../core/http-error';
             } @else {
               <form (ngSubmit)="connectRookHub()" class="profile-form">
                 <p class="hint">{{ 'profile.rookhub.connectHint' | translate }}</p>
+                <p class="hint">{{ 'profile.rookhub.timeHint' | translate }}</p>
                 <mat-form-field appearance="outline">
                   <mat-label>{{ 'profile.password.current' | translate }}</mat-label>
                   <input matInput type="password" [(ngModel)]="rookHubPassword" name="rookHubPassword" required autocomplete="current-password">
