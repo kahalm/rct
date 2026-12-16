@@ -4,7 +4,14 @@ import { Observable } from 'rxjs';
 
 export interface Profile {
   username: string;
+  /** Leer, wenn das Konto keine eigene Adresse hat (nur über RookHub entstanden). */
   email: string;
+  hasPassword: boolean;
+  rookHubLinked: boolean;
+  /** Diese Sitzung stammt aus „Sign in with RookHub". */
+  viaRookHub: boolean;
+  /** Frisch genug über RookHub angemeldet, um ohne Passwort Heikles zu ändern. */
+  rookHubFresh: boolean;
   isAdmin: boolean;
   createdAt: string;
 }

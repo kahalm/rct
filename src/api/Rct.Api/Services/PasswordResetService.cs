@@ -54,7 +54,8 @@ public class PasswordResetService
         var normalized = email.Trim().ToLowerInvariant();
         var user = await _db.AppUsers
             .FirstOrDefaultAsync(u => u.Email == normalized && u.DeletedAt == null, ct);
-        if (user == null)
+        // Reservierte Platzhalteradresse (Konto nur ueber RookHub): dorthin geht nie eine Mail.
+        if (user?.RealEmail == null)
         {
             _logger.LogInformation("PasswordReset: request for unknown/inactive email (no action)");
             return;

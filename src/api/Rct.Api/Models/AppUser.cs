@@ -1,10 +1,14 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace Rct.Api.Models;
 
 /// <summary>Konto. Anders als RookHub ist die <see cref="Email"/> hier PFLICHT (non-null, eindeutig).</summary>
 public class AppUser
 {
+    /// <summary>Reservierte Domäne für Konten ohne eigene Adresse: nie anschreiben, nie anzeigen.</summary>
+    public const string PlaceholderEmailDomain = "@rct.invalid";
+
     public int Id { get; set; }
 
     [Required, MaxLength(50)]
@@ -14,8 +18,22 @@ public class AppUser
     [Required, EmailAddress, MaxLength(255)]
     public string Email { get; set; } = string.Empty;
 
+    /// <summary>Leer bei Konten, die nur über RookHub entstanden sind (<see cref="HasPassword"/>). Nie direkt an BCrypt
+    /// geben, sondern über <c>AuthService.VerifyPassword</c>.</summary>
     [Required]
     public string PasswordHash { get; set; } = string.Empty;
+
+    [NotMapped] public bool HasPassword => PasswordHash.Length > 0;
+
+    /// <summary>E-Mail zum Anzeigen/Anschreiben; null bei der reservierten Platzhalteradresse.</summary>
+    [NotMapped] public string? RealEmail => Email.EndsWith(PlaceholderEmailDomain, StringComparison.OrdinalIgnoreCase) ? null : Email;
+
+    /// <summary>Verbundenes RookHub-Konto (dessen Id) — die EINZIGE Zuordnung, nie über Name oder E-Mail.</summary>
+    public int? RookHubUserId { get; set; }
+
+    /// <summary>Wann RookHub das Recht auf RCT zuletzt bestätigt hat (UTC); null nach einem Nein. Trägt den Zugang
+    /// begrenzt weiter, wenn RookHub nicht erreichbar ist (<c>RookHubAccessService</c>).</summary>
+    public DateTime? RookHubConfirmedAt { get; set; }
 
     /// <summary>Rotiert bei Passwort-Änderung und invalidiert alte JWTs (sstamp-Claim). null = grandfathered.</summary>
     [MaxLength(64)]

@@ -47,8 +47,13 @@ public class CalculationService
     public const string TrialVideoUrl = "https://www.youtube.com/watch?v=EgDwm7AOLTg";
 
     private readonly AppDbContext _db;
+    private readonly RookHubAccessService _rookHub;
 
-    public CalculationService(AppDbContext db) => _db = db;
+    public CalculationService(AppDbContext db, RookHubAccessService rookHub)
+    {
+        _db = db;
+        _rookHub = rookHub;
+    }
 
     /// <summary>
     /// Zugriffsregel des Kalkulations-Modus: ein Buch ist zugänglich, wenn es EXISTIERT und ein
@@ -72,10 +77,13 @@ public class CalculationService
     private async Task<(bool HasCourse, bool IsTester)> GetCourseAccessAsync(int userId, CancellationToken ct)
     {
         var row = await _db.AppUsers.Where(u => u.Id == userId)
-            .Select(u => new { u.CourseAccess, u.IsTester }).FirstOrDefaultAsync(ct);
+            .Select(u => new { u.CourseAccess, u.IsTester, u.RookHubUserId }).FirstOrDefaultAsync(ct);
         // Tester haben IMMER Kurszugang (User-Entscheid) — das Tester-Flag allein genuegt.
         var isTester = row?.IsTester ?? false;
-        return ((row?.CourseAccess ?? false) || isTester, isTester);
+        if (row is { CourseAccess: true } || isTester) return (true, isTester);
+        // Sonst aus dem RookHub-Recht ABGELEITET — nie nach CourseAccess geschrieben, sonst liesse es sich
+        // von einer Freischaltung von Hand nicht mehr unterscheiden.
+        return (row?.RookHubUserId is { } rookHubId && await _rookHub.IsAllowedAsync(rookHubId), false);
     }
 
     /// <summary>Terminlogik eines Release-Eintrags: Allgemeinheit ab ReleaseAt, Tester schon ab

@@ -26,7 +26,7 @@ public static class AuthUserValidation
 
     /// <summary>Gecachter Auth-Zustand eines Users: ob er existiert+aktiv ist und sein aktueller
     /// Security-Stamp (für die Token-Invalidierung nach Passwort-Reset/-Änderung).</summary>
-    private sealed record UserAuthState(bool Active, string? SecurityStamp);
+    private sealed record UserAuthState(bool Active, string? SecurityStamp, int? RookHubUserId);
 
     private static async Task<UserAuthState> GetStateAsync(
         AppDbContext db, IMemoryCache cache, int userId, CancellationToken ct)
@@ -37,9 +37,9 @@ public static class AuthUserValidation
         // FirstOrDefault liefert null, wenn die Zeile fehlt → nicht aktiv. Sonst zählt DeletedAt.
         var row = await db.AppUsers
             .Where(u => u.Id == userId)
-            .Select(u => new { u.DeletedAt, u.SecurityStamp })
+            .Select(u => new { u.DeletedAt, u.SecurityStamp, u.RookHubUserId })
             .FirstOrDefaultAsync(ct);
-        var state = new UserAuthState(row != null && row.DeletedAt == null, row?.SecurityStamp);
+        var state = new UserAuthState(row != null && row.DeletedAt == null, row?.SecurityStamp, row?.RookHubUserId);
 
         cache.Set(CacheKey(userId), state, CacheTtl);
         return state;
@@ -55,12 +55,16 @@ public static class AuthUserValidation
     /// passt zum aktuellen Security-Stamp. Grandfathering: trägt das Token keinen Stempel
     /// (<c>null</c>, Alt-Token vor diesem Feature) ODER hat der User serverseitig (noch) keinen
     /// Stempel, wird der Stempel-Abgleich übersprungen — verhindert Massen-Logout beim Deploy.
+    /// <paramref name="rookHubUserId"/> (nur bei Sitzungen aus der RookHub-Anmeldung) muss noch die
+    /// Bindung des Kontos sein.
     /// </summary>
     public static async Task<bool> IsTokenValidAsync(
-        AppDbContext db, IMemoryCache cache, int userId, string? tokenStamp, CancellationToken ct = default)
+        AppDbContext db, IMemoryCache cache, int userId, string? tokenStamp, CancellationToken ct = default,
+        int? rookHubUserId = null)
     {
         var state = await GetStateAsync(db, cache, userId, ct);
         if (!state.Active) return false;
+        if (rookHubUserId != null && rookHubUserId != state.RookHubUserId) return false;
         if (tokenStamp == null || state.SecurityStamp == null) return true;   // Grandfathering
         return tokenStamp == state.SecurityStamp;
     }

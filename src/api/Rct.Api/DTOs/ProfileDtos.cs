@@ -6,7 +6,15 @@ namespace Rct.Api.DTOs;
 public class ProfileDto
 {
     public string Username { get; set; } = string.Empty;
+    /// <summary>Leer, wenn das Konto (noch) keine echte Adresse hat.</summary>
     public string Email { get; set; } = string.Empty;
+    /// <summary>False bei Konten, die nur über RookHub entstanden sind.</summary>
+    public bool HasPassword { get; set; }
+    public bool RookHubLinked { get; set; }
+    /// <summary>Diese Sitzung stammt aus „Sign in with RookHub".</summary>
+    public bool ViaRookHub { get; set; }
+    /// <summary>Die RookHub-Anmeldung ist frisch genug für heikle Änderungen ohne Passwort.</summary>
+    public bool RookHubFresh { get; set; }
     public bool IsAdmin { get; set; }
     public DateTime CreatedAt { get; set; }
 }
@@ -29,9 +37,9 @@ public class UpdateProfileDto
     public string? CurrentPassword { get; set; }
 }
 
-/// <summary>Konto loeschen (DELETE /api/profile/account) — verlangt das aktuelle Passwort.</summary>
+/// <summary>Konto loeschen (DELETE /api/profile/account) — verlangt das aktuelle Passwort; bei Konten
+/// ohne Passwort stattdessen eine frische RookHub-Anmeldung.</summary>
 public class DeleteAccountDto
 {
-    [Required]
-    public string Password { get; set; } = string.Empty;
+    public string? Password { get; set; }
 }

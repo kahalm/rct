@@ -77,12 +77,18 @@ export class AuthService {
       .pipe(tap(res => this.storeUser(res)));
   }
 
+  /** Eine fertige Anmeldung übernehmen („Sign in with RookHub"), auch anstelle eines anderen Kontos. */
+  adopt(user: AuthResponse): void {
+    this.injector.get(CourseStateService).clear();
+    this.storeUser(user);
+  }
+
   /**
    * Passwort des eingeloggten Users ändern (aktuelles + neues Passwort). Der Server rotiert
    * dabei den Security-Stamp und liefert ein FRISCHES Token zurück — das alte würde binnen
    * 60 s ungültig (stiller Logout). Deshalb hier sofort speichern.
    */
-  changePassword(currentPassword: string, newPassword: string): Observable<AuthResponse> {
+  changePassword(currentPassword: string | null, newPassword: string): Observable<AuthResponse> {
     return this.http.put<AuthResponse>(`${this.apiUrl}/change-password`, { currentPassword, newPassword })
       .pipe(tap(res => this.storeUser(res)));
   }
@@ -97,8 +103,8 @@ export class AuthService {
     return this.http.post<void>(`${this.apiUrl}/reset-password`, { token, newPassword });
   }
 
-  /** Eigenes Konto endgültig löschen (Passwort-Bestätigung); bei Erfolg wird sofort ausgeloggt. */
-  deleteAccount(password: string): Observable<void> {
+  /** Eigenes Konto endgültig löschen (Passwort bzw. frische RookHub-Bestätigung); bei Erfolg wird sofort ausgeloggt. */
+  deleteAccount(password: string | null): Observable<void> {
     return this.http.delete<void>('/api/profile/account', { body: { password } })
       .pipe(tap(() => this.logout()));
   }

@@ -1,4 +1,4 @@
-import { Component, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ChangeDetectionStrategy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterModule, Router, ActivatedRoute } from '@angular/router';
@@ -9,6 +9,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { AuthService } from '../../core/auth.service';
 import { AuthPrefillService } from '../../core/auth-prefill.service';
+import { RookHubService } from '../../core/rookhub.service';
 import { SnackbarService } from '../../core/snackbar.service';
 import { extractHttpErrorMessage } from '../../core/http-error';
 
@@ -40,6 +41,11 @@ import { extractHttpErrorMessage } from '../../core/http-error';
               {{ loading ? ('auth.login.submitting' | translate) : ('auth.login.submit' | translate) }}
             </button>
           </form>
+          @if (rookhubEnabled) {
+            <button mat-stroked-button type="button" class="rookhub" [disabled]="loading" (click)="signInWithRookHub()">
+              {{ 'auth.rookhub.signIn' | translate }}
+            </button>
+          }
         </mat-card-content>
         <mat-card-actions class="auth-links">
           <a mat-button routerLink="/register" [queryParams]="{ returnUrl: returnUrl }">{{ 'auth.login.registerLink' | translate }}</a>
@@ -55,9 +61,10 @@ import { extractHttpErrorMessage } from '../../core/http-error';
     .auth-form { display: flex; flex-direction: column; gap: 0.5rem; padding-top: 1rem; }
     .auth-links { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; }
     mat-form-field { width: 100%; }
+    .rookhub { width: 100%; margin-top: 0.75rem; }
   `]
 })
-export class LoginComponent {
+export class LoginComponent implements OnInit {
   // username/password über den Prefill-Service, damit die Eingaben beim
   // Wechsel zur Registrierung (und zurück) erhalten bleiben.
   get username(): string { return this.prefill.username; }
@@ -65,14 +72,30 @@ export class LoginComponent {
   get password(): string { return this.prefill.password; }
   set password(v: string) { this.prefill.password = v; }
   loading = false;
+  rookhubEnabled = false;
 
   returnUrl: string;
   authRequired = false;
 
-  constructor(private auth: AuthService, private prefill: AuthPrefillService, private router: Router, private route: ActivatedRoute, private snackbar: SnackbarService, private translate: TranslateService) {
+  constructor(private auth: AuthService, private rookhub: RookHubService, private prefill: AuthPrefillService, private router: Router, private route: ActivatedRoute, private snackbar: SnackbarService, private translate: TranslateService) {
     const raw = this.route.snapshot.queryParams['returnUrl'] || '/trial';
     this.returnUrl = this.sanitizeReturnUrl(raw);
     this.authRequired = this.route.snapshot.queryParams['authRequired'] === '1';
+  }
+
+  ngOnInit(): void {
+    this.rookhub.enabled().subscribe(on => this.rookhubEnabled = on);
+  }
+
+  signInWithRookHub(): void {
+    this.loading = true;
+    this.rookhub.signIn(this.returnUrl).subscribe({
+      // Die Seite wird verlassen; der Knopf bleibt so lange gesperrt.
+      error: err => {
+        this.loading = false;
+        this.snackbar.warn(extractHttpErrorMessage(err, this.translate.instant('auth.login.failed')));
+      }
+    });
   }
 
   private sanitizeReturnUrl(url: string): string {

@@ -23,6 +23,7 @@ public class AppDbContext : DbContext
         {
             e.HasIndex(u => u.Username).IsUnique();
             e.HasIndex(u => u.Email).IsUnique();   // E-Mail ist Pflicht → genau ein Konto je Adresse
+            e.HasIndex(u => u.RookHubUserId).IsUnique();   // ein RookHub-Konto gehört zu höchstens einem RCT-Konto
         });
 
         modelBuilder.Entity<Book>(e =>

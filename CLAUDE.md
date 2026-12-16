@@ -51,6 +51,24 @@ Breakdown-Video: https://www.youtube.com/watch?v=EgDwm7AOLTg (`CalculationServic
 - `/api/videos/` hat einen eigenen Rate-Limit-Topf und eine eigene nginx-location (kein Puffern, kein
   access_log, KEIN `add_header` darin). Der Service Worker wird per `?ngsw-bypass` umgangen.
 
+## Anmeldung mit RookHub (seit v0.11.0)
+
+- Knopf „Sign in with RookHub" auf der Anmeldeseite, nur mit Konfiguration (`RookHub__BaseUrl`, `RookHub__SharedSecret`,
+  optional `RookHub__ApiUrl`; in `.env` `ROOKHUB_*`). Ohne sie: kein Knopf, Endpunkte 404. Gegenstück in RookHub:
+  `docs/api/rct-anmeldung.md`, dort `RCT_BASE_URL` + `RCT_SHARED_SECRET` und das Recht **`rct.access`**.
+- Ablauf: `POST /api/auth/rookhub/start` legt state + PKCE-Verifier in ein signiertes `__Host-`-Cookie → RookHub
+  `/connect/rct` (Anmeldung, Bestätigung, Rechteprüfung) → zurück auf `/auth/rookhub#code=…&state=…` →
+  `POST …/complete` löst den Einmal-Code Server zu Server ein → eigenes RCT-JWT mit den Claims `rh`/`rhat`.
+- **Zuordnung NUR über `AppUser.RookHubUserId`** (eindeutig), nie über Name oder E-Mail: RookHub bestätigt E-Mails nicht.
+  Bestehende Konten verbindet der Nutzer im Profil (Passwort nötig, Vorgang ans startende Konto gebunden).
+- **Kurszugang wird abgeleitet, nie in `CourseAccess` geschrieben** (`CalculationService.GetCourseAccessAsync`); Admin oder
+  Tester wird man dadurch nie.
+- `RookHubAccessService` fragt je Nutzer höchstens alle 5 min nach. Nein → RookHub-Sitzung (401) und abgeleiteter
+  Zugang enden. RookHub ohne klare Antwort → letzte Bestätigung gilt bis 12 h weiter. Konten ohne Verbindung fragen nie.
+- Über RookHub entstandene Konten haben `PasswordHash = ""` und die Adresse `rookhub-<id>@rct.invalid`: Passwörter nur über
+  `AuthService.VerifyPassword`/`HasProof` prüfen, Adressen nur über `AppUser.RealEmail` zeigen oder anschreiben. Passwort
+  setzen, E-Mail setzen und Konto löschen verlangen dort eine höchstens 10 min alte RookHub-Anmeldung.
+
 ## Guidelines-Text (Trial-Erklärseite)
 
 > **The Goal:** Train your decision-making under pressure.

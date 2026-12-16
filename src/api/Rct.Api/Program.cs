@@ -28,6 +28,7 @@ try
             .MinimumLevel.Information()
             .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
+            .MinimumLevel.Override("System.Net.Http.HttpClient", LogEventLevel.Warning)
             .Enrich.FromLogContext()
             .WriteTo.Console();
     });
@@ -79,8 +80,14 @@ try
                 var db = ctx.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
                 var cache = ctx.HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Caching.Memory.IMemoryCache>();
                 var stamp = ctx.Principal?.FindFirstValue("sstamp");
-                if (!await AuthUserValidation.IsTokenValidAsync(db, cache, uid, stamp, ctx.HttpContext.RequestAborted))
+                var rookHub = RookHubSession.From(ctx.Principal);
+                if (!await AuthUserValidation.IsTokenValidAsync(db, cache, uid, stamp, ctx.HttpContext.RequestAborted, rookHub?.RookHubUserId))
                     ctx.Fail("User account is deleted or the token has been invalidated.");
+                // Sitzungen aus „Sign in with RookHub" leben nur, solange dort das Recht besteht. Alle anderen
+                // Anmeldungen fragen RookHub nie.
+                else if (rookHub != null && !await ctx.HttpContext.RequestServices.GetRequiredService<RookHubAccessService>()
+                             .IsAllowedAsync(rookHub.RookHubUserId))
+                    ctx.Fail("RookHub access has ended.");
             }
         };
     });
@@ -93,6 +100,13 @@ try
     builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
     builder.Services.AddScoped<PasswordResetService>();
     builder.Services.AddScoped<ProfileService>();
+    // „Sign in with RookHub" — ohne RookHub:*-Konfiguration aus (siehe RookHubOptions).
+    builder.Services.AddSingleton<RookHubFlowCookie>();
+    builder.Services.AddSingleton<RookHubAccessService>();
+    builder.Services.AddScoped<RookHubLoginService>();
+    builder.Services.AddHttpClient<RookHubClient>(c => c.Timeout = RookHubClient.Timeout)
+        // Keiner Umleitung folgen: das Geheimnis ginge sonst an eine andere Adresse mit.
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
 
     // CORS — nur lokale Dev-Origins; KEIN AllowCredentials (Auth strikt über den Bearer-Header).
     builder.Services.AddCors(options =>
@@ -150,6 +164,7 @@ try
                     QueueLimit = 0
                 });
         options.AddPolicy("auth", ctx => PerIpFixedWindow(ctx, 10));
+        options.AddPolicy(Rct.Api.Controllers.RookHubAuthController.RateLimitPolicy, ctx => PerIpFixedWindow(ctx, 30));
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     });
 

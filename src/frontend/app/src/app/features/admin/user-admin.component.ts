@@ -18,7 +18,10 @@ interface AdminUser {
   username: string;
   email: string;
   isAdmin: boolean;
+  /** Von Hand vergeben; der Zugang über RookHub steht getrennt. */
   courseAccess: boolean;
+  rookHubLinked: boolean;
+  rookHubCourseAccess: boolean;
   isTester: boolean;
   createdAt: string;
 }
@@ -74,14 +77,16 @@ interface AdminUser {
                       <td>
                         {{ u.username }}
                         @if (u.isAdmin) { <mat-icon class="admin-mark" [matTooltip]="'admin.users.isAdmin' | translate">shield</mat-icon> }
+                        @if (u.rookHubLinked) { <mat-icon class="admin-mark" [matTooltip]="'admin.users.rookhubLinked' | translate">link</mat-icon> }
                       </td>
-                      <td class="email-cell">{{ u.email }}</td>
+                      <td class="email-cell">{{ u.email || '–' }}</td>
                       <td>{{ u.createdAt | date:'mediumDate' }}</td>
                       <td>
                         <mat-slide-toggle [checked]="u.courseAccess" [disabled]="busyIds.has(u.id)"
                                           (change)="setAccess(u, $event.checked)">
                           {{ (u.courseAccess ? 'admin.users.granted' : 'admin.users.locked') | translate }}
                         </mat-slide-toggle>
+                        @if (u.rookHubCourseAccess) { <div class="via-rookhub">{{ 'admin.users.viaRookhub' | translate }}</div> }
                       </td>
                       <td>
                         <!-- Tester sehen terminierte Kapitel schon ab dem Tester-Termin. -->
@@ -114,6 +119,7 @@ interface AdminUser {
     .users-table td { padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
     .email-cell { word-break: break-all; }
     .admin-mark { font-size: 16px; width: 16px; height: 16px; vertical-align: text-bottom; margin-left: 4px; opacity: 0.6; }
+    .via-rookhub { font-size: 0.8rem; opacity: 0.7; }
     .muted { opacity: 0.7; }
   `]
 })
@@ -144,12 +150,16 @@ export class UserAdminComponent implements OnInit {
   filtered(): AdminUser[] {
     const q = this.search.trim().toLowerCase();
     return this.users.filter(u =>
-      (this.accessFilter === 'all' || (this.accessFilter === 'granted') === u.courseAccess)
+      (this.accessFilter === 'all' || (this.accessFilter === 'granted') === this.hasCourse(u))
       && (!q || u.username.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)));
   }
 
   grantedCount(): number {
-    return this.users.reduce((n, u) => n + (u.courseAccess ? 1 : 0), 0);
+    return this.users.reduce((n, u) => n + (this.hasCourse(u) ? 1 : 0), 0);
+  }
+
+  private hasCourse(u: AdminUser): boolean {
+    return u.courseAccess || u.rookHubCourseAccess;
   }
 
   setTester(user: AdminUser, tester: boolean): void {

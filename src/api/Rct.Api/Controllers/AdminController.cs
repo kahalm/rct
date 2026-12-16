@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Rct.Api.Data;
 using Rct.Api.DTOs;
+using Rct.Api.Services;
 
 namespace Rct.Api.Controllers;
 
@@ -17,10 +18,12 @@ namespace Rct.Api.Controllers;
 public class AdminController : BaseApiController
 {
     private readonly AppDbContext _db;
+    private readonly RookHubAccessService _rookHub;
 
-    public AdminController(AppDbContext db)
+    public AdminController(AppDbContext db, RookHubAccessService rookHub)
     {
         _db = db;
+        _rookHub = rookHub;
     }
 
     /// <summary>Alle aktiven Konten (geloeschte/anonymisierte bleiben draussen), neueste zuerst.
@@ -29,21 +32,11 @@ public class AdminController : BaseApiController
     public async Task<ActionResult<List<AdminUserDto>>> GetUsers(CancellationToken ct)
     {
         if (!IsAdmin) return Forbid();
-        var users = await _db.AppUsers
+        var users = await _db.AppUsers.AsNoTracking()
             .Where(u => u.DeletedAt == null)
             .OrderByDescending(u => u.CreatedAt)
-            .Select(u => new AdminUserDto
-            {
-                Id = u.Id,
-                Username = u.Username,
-                Email = u.Email,
-                IsAdmin = u.IsAdmin,
-                CourseAccess = u.CourseAccess,
-                IsTester = u.IsTester,
-                CreatedAt = u.CreatedAt,
-            })
             .ToListAsync(ct);
-        return Ok(users);
+        return Ok(users.Select(ToDto));
     }
 
     /// <summary>Kurs-Freischaltung eines Kontos setzen/entziehen. Idempotent; wirkt sofort
@@ -76,13 +69,15 @@ public class AdminController : BaseApiController
         return Ok(ToDto(user));
     }
 
-    private static AdminUserDto ToDto(Rct.Api.Models.AppUser user) => new()
+    private AdminUserDto ToDto(Rct.Api.Models.AppUser user) => new()
     {
         Id = user.Id,
         Username = user.Username,
-        Email = user.Email,
+        Email = user.RealEmail ?? string.Empty,
         IsAdmin = user.IsAdmin,
         CourseAccess = user.CourseAccess,
+        RookHubLinked = user.RookHubUserId != null,
+        RookHubCourseAccess = _rookHub.IsRecentlyConfirmed(user.RookHubConfirmedAt),
         IsTester = user.IsTester,
         CreatedAt = user.CreatedAt,
     };

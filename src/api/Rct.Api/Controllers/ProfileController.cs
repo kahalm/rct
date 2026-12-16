@@ -20,7 +20,7 @@ public class ProfileController : BaseApiController
     [HttpGet("")]
     public async Task<ActionResult<ProfileDto>> Get()
     {
-        return Ok(await _profileService.GetAsync(GetUserId()));
+        return Ok(await _profileService.GetAsync(GetUserId(), RookHubSession.From(User)));
     }
 
     [HttpPut("")]
@@ -28,7 +28,7 @@ public class ProfileController : BaseApiController
     {
         try
         {
-            return Ok(await _profileService.UpdateAsync(GetUserId(), dto));
+            return Ok(await _profileService.UpdateAsync(GetUserId(), dto, RookHubSession.From(User)));
         }
         catch (InvalidOperationException ex)
         {
@@ -39,9 +39,12 @@ public class ProfileController : BaseApiController
             // E-Mail-Aenderung ohne korrektes Passwort (Besitznachweis fuer den Recovery-Kanal).
             return Unauthorized(new { message = ex.Message });
         }
+        catch (RookHubLoginException ex)
+        {
+            return StatusCode(ex.Status, new { message = ex.Message, code = ex.Code });
+        }
     }
 
-    /// <summary>Konto loeschen (DSGVO-Anonymisierung) — verlangt das aktuelle Passwort.</summary>
     /// <summary>Guidelines als gesehen markieren (Einmal-Popup je Konto; idempotent).</summary>
     [HttpPut("guidelines-seen")]
     public async Task<IActionResult> MarkGuidelinesSeen()
@@ -50,17 +53,23 @@ public class ProfileController : BaseApiController
         return NoContent();
     }
 
+    /// <summary>Konto loeschen (DSGVO-Anonymisierung) — verlangt das aktuelle Passwort bzw. bei Konten
+    /// ohne Passwort eine frische RookHub-Anmeldung.</summary>
     [HttpDelete("account")]
     public async Task<IActionResult> DeleteAccount([FromBody] DeleteAccountDto dto)
     {
         try
         {
-            await _profileService.DeleteAccountAsync(GetUserId(), dto.Password);
+            await _profileService.DeleteAccountAsync(GetUserId(), dto.Password, RookHubSession.From(User));
             return NoContent();
         }
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(new { message = ex.Message });
+        }
+        catch (RookHubLoginException ex)
+        {
+            return StatusCode(ex.Status, new { message = ex.Message, code = ex.Code });
         }
     }
 }

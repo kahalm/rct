@@ -90,7 +90,17 @@
       "submit": "Send reset link",
       "submitting": "Sending...",
       "sent": "If this email address belongs to an account, a message with a reset link is on its way. Please also check your spam folder.",
-      "backToLogin": "Back to login"
+      "backToLogin": "Back to login",
+      "rookhubHint": "If you sign in with RookHub, you may not have a password here. Reset it on RookHub instead."
+    },
+    "rookhub": {
+      "title": "Sign in with RookHub",
+      "signIn": "Sign in with RookHub",
+      "working": "Signing you in…",
+      "cancelled": "Cancelled.",
+      "connected": "RookHub account connected.",
+      "confirmed": "Confirmed. You can make your change now.",
+      "backToProfile": "Back to profile"
     },
     "reset": {
       "title": "Set a new password",
@@ -110,6 +120,7 @@
       "email": "Email",
       "confirmPassword": "Current password",
       "confirmPasswordHint": "Required to change your email address",
+      "noEmailHint": "Optional. Needed to reset a password.",
       "save": "Save",
       "saved": "Profile saved.",
       "usernameChangedHint": "Profile saved — use your new username the next time you sign in."
@@ -119,7 +130,23 @@
       "current": "Current password",
       "new": "New password",
       "save": "Change password",
-      "changed": "Password changed."
+      "changed": "Password changed.",
+      "setTitle": "Set a password",
+      "setHint": "You sign in with RookHub. With a password you can also sign in here directly.",
+      "setSave": "Set password"
+    },
+    "rookhub": {
+      "title": "RookHub account",
+      "connectHint": "Connect your RookHub account to sign in here with it. Your progress stays in this account.",
+      "connect": "Connect RookHub account",
+      "linked": "Connected. You can sign in with RookHub.",
+      "linkedOnly": "Connected. You sign in with RookHub. To disconnect, set a password first.",
+      "disconnect": "Disconnect",
+      "disconnectConfirm": "Disconnect your RookHub account? Course access that comes from RookHub ends.",
+      "disconnectConfirmSession": "Disconnect your RookHub account? Course access that comes from RookHub ends, and you sign in again with your username and password.",
+      "disconnected": "RookHub account disconnected.",
+      "confirmHint": "This account has no password. To change the email address, set a password or delete the account, confirm with RookHub first.",
+      "confirm": "Confirm with RookHub"
     },
     "delete": {
       "title": "Danger zone",
@@ -352,7 +379,9 @@
       "empty": "No matching accounts.",
       "colTester": "Tester",
       "tester": "Tester",
-      "notTester": "No"
+      "notTester": "No",
+      "rookhubLinked": "Connected to a RookHub account",
+      "viaRookhub": "Has access through RookHub"
     }
   }
 }

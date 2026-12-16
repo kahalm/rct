@@ -1,4 +1,4 @@
-import { Component, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ChangeDetectionStrategy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
@@ -8,6 +8,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { AuthService } from '../../core/auth.service';
+import { RookHubService } from '../../core/rookhub.service';
 import { SnackbarService } from '../../core/snackbar.service';
 import { extractHttpErrorMessage } from '../../core/http-error';
 
@@ -40,6 +41,7 @@ import { extractHttpErrorMessage } from '../../core/http-error';
                 {{ loading ? ('auth.forgot.submitting' | translate) : ('auth.forgot.submit' | translate) }}
               </button>
             </form>
+            @if (rookhubEnabled) { <p class="hint">{{ 'auth.forgot.rookhubHint' | translate }}</p> }
           }
         </mat-card-content>
         <mat-card-actions>
@@ -54,14 +56,20 @@ import { extractHttpErrorMessage } from '../../core/http-error';
     .auth-info { background: rgba(144, 202, 249, 0.15); border-left: 3px solid #90caf9; padding: 0.6rem 0.8rem; border-radius: 4px; margin: 0.5rem 0 0; font-size: 0.9rem; }
     .auth-form { display: flex; flex-direction: column; gap: 0.5rem; padding-top: 1rem; }
     mat-form-field { width: 100%; }
+    .hint { margin: 0.75rem 0 0; font-size: 0.9rem; opacity: 0.7; }
   `]
 })
-export class ForgotPasswordComponent {
+export class ForgotPasswordComponent implements OnInit {
   email = '';
   loading = false;
   sent = false;
+  rookhubEnabled = false;
 
-  constructor(private auth: AuthService, private snackbar: SnackbarService, private translate: TranslateService) {}
+  constructor(private auth: AuthService, private rookhub: RookHubService, private snackbar: SnackbarService, private translate: TranslateService) {}
+
+  ngOnInit(): void {
+    this.rookhub.enabled().subscribe(on => this.rookhubEnabled = on);
+  }
 
   onSubmit(): void {
     this.loading = true;

@@ -6,6 +6,8 @@ export const routes: Routes = [
   { path: 'register', loadComponent: () => import('./features/auth/register.component').then(m => m.RegisterComponent) },
   { path: 'forgot-password', loadComponent: () => import('./features/auth/forgot-password.component').then(m => m.ForgotPasswordComponent) },
   { path: 'reset-password', loadComponent: () => import('./features/auth/reset-password.component').then(m => m.ResetPasswordComponent) },
+  // Rückkehr von „Sign in with RookHub" — ohne Guard: die Anmeldung entsteht erst hier.
+  { path: 'auth/rookhub', loadComponent: () => import('./features/auth/rookhub-callback.component').then(m => m.RookHubCallbackComponent) },
   { path: 'profile', canActivate: [authGuard], loadComponent: () => import('./features/profile/profile.component').then(m => m.ProfileComponent) },
   // Das eine Feature: die Trial-Seite (Guidelines + Start + Review-Video).
   { path: 'trial', canActivate: [authGuard], loadComponent: () => import('./features/trial/trial.component').then(m => m.TrialComponent) },

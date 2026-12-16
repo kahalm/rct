@@ -1,6 +1,6 @@
 // Single-Source der App-Version (Konvention aus RookHub übernommen: environment.ts re-exportiert
 // APP_VERSION von hier; im Changelog nur typografische Anführungszeichen „…" verwenden).
-export const APP_VERSION = '0.10.0';
+export const APP_VERSION = '0.11.0';
 
 export interface ChangelogEntry {
   version: string;
@@ -10,6 +10,9 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '0.11.0', date: '2026-12-16', changes: [
+    { en: 'Sign in with RookHub: members whose RookHub account has been enabled for Real Chess Training can sign in with it and open the course chapters. If you already have an account here, connect the two in your profile — your progress stays.' },
+  ] },
   { version: '0.10.0', date: '2026-12-15', changes: [
     { en: 'The breakdown video now plays right on the page at the last position of each chapter — no more detour to YouTube. If a new video is not there yet, a short note says so. Starting the video stops the training clock.' },
   ] },

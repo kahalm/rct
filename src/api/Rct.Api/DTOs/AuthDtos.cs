@@ -76,8 +76,8 @@ public class AuthResponseDto
 
 public class ChangePasswordDto
 {
-    [Required]
-    public string CurrentPassword { get; set; } = string.Empty;
+    /// <summary>Entfaellt nur bei Konten ohne Passwort (dort zaehlt eine frische RookHub-Anmeldung).</summary>
+    public string? CurrentPassword { get; set; }
 
     [Required, MinLength(PasswordPolicyAttribute.MinimumLength), MaxLength(1024), PasswordPolicy]
     public string NewPassword { get; set; } = string.Empty;

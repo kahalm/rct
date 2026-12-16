@@ -57,6 +57,12 @@ namespace Rct.Api.Migrations
                         .IsRequired()
                         .HasColumnType("longtext");
 
+                    b.Property<DateTime?>("RookHubConfirmedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int?>("RookHubUserId")
+                        .HasColumnType("int");
+
                     b.Property<string>("SecurityStamp")
                         .HasMaxLength(64)
                         .HasColumnType("varchar(64)");
@@ -69,6 +75,9 @@ namespace Rct.Api.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Email")
+                        .IsUnique();
+
+                    b.HasIndex("RookHubUserId")
                         .IsUnique();
 
                     b.HasIndex("Username")

@@ -29,6 +29,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       const businessUrl = req.url === '/api/auth/login'
         || req.url === '/api/auth/change-password'
         || req.url === '/api/auth/reset-password'
+        || req.url === '/api/auth/rookhub/link/start'
         || req.url === '/api/profile'
         || req.url === '/api/profile/account';
       const business401 = businessUrl && !!(err?.error && err.error.message);

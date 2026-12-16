@@ -100,7 +100,7 @@ public class AuthController : BaseApiController
     {
         try
         {
-            var result = await _authService.ChangePasswordAsync(GetUserId(), dto);
+            var result = await _authService.ChangePasswordAsync(GetUserId(), dto, RookHubSession.From(User));
             // Frisches Token (neuer sstamp) zurückgeben — der Client ersetzt sein gespeichertes
             // Token und bleibt nahtlos eingeloggt (Review-Finding: stiller Logout nach ≤60 s).
             return Ok(result);
@@ -108,6 +108,10 @@ public class AuthController : BaseApiController
         catch (UnauthorizedAccessException)
         {
             return Unauthorized(new { message = "Current password is incorrect." });
+        }
+        catch (RookHubLoginException ex)
+        {
+            return StatusCode(ex.Status, new { message = ex.Message, code = ex.Code });
         }
     }
 }

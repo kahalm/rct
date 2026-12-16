@@ -52,6 +52,10 @@ services:
       Email__FromAddress: ${EMAIL_FROM_ADDRESS:-}
       Email__FromName: ${EMAIL_FROM_NAME:-Real Chess Training}
       Email__UseStartTls: ${EMAIL_USE_STARTTLS:-true}
+      # „Sign in with RookHub" (leer = aus). Das Geheimnis steht ebenso im RookHub-Stack (RCT_SHARED_SECRET).
+      RookHub__BaseUrl: ${ROOKHUB_BASE_URL:-}
+      RookHub__ApiUrl: ${ROOKHUB_API_URL:-}
+      RookHub__SharedSecret: ${ROOKHUB_SHARED_SECRET:-}
       # Lokale Review-Videos: an, sobald VIDEOS_HOST_DIR gesetzt ist (leer = Funktion aus).
       Videos__Path: ${VIDEOS_HOST_DIR:+/videos}
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}

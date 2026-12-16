@@ -43,6 +43,25 @@ public class AuthService
         user.SecurityStamp = NewSecurityStamp();
     }
 
+    /// <summary>Passwort prüfen. Konten ohne Passwort (nur RookHub) bestehen nie — mit gleicher Rechenzeit, damit die
+    /// Anmeldung nicht verrät, welche das sind. <paramref name="user"/> null = unbekanntes Konto.</summary>
+    public static bool VerifyPassword(Models.AppUser? user, string? password)
+    {
+        var usable = user is { HasPassword: true };
+        var ok = BCrypt.Net.BCrypt.Verify(password ?? string.Empty, usable ? user!.PasswordHash : DummyHash);
+        return usable && ok;
+    }
+
+    /// <summary>Nachweis für heikle Änderungen (Passwort, E-Mail, Löschen): das Passwort, bei Konten ohne Passwort eine
+    /// frische Anmeldung über genau das verbundene RookHub-Konto.</summary>
+    /// <exception cref="RookHubLoginException">Konto ohne Passwort und keine frische RookHub-Anmeldung.</exception>
+    internal static bool HasProof(Models.AppUser user, string? password, RookHubSession? session)
+    {
+        if (user.HasPassword) return VerifyPassword(user, password);
+        if (session is { IsFresh: true } && session.RookHubUserId == user.RookHubUserId) return true;
+        throw new RookHubLoginException(403, "rookhubConfirm", "Please confirm with RookHub first.");
+    }
+
     // Prozessweiter Zähler der Login-Fehlversuche je Konto (bewusst statisch statt injiziert:
     // die Bremse ist Prozess-Zustand, kein Service).
     private static readonly IMemoryCache LoginFailures = new MemoryCache(new MemoryCacheOptions());
@@ -152,8 +171,7 @@ public class AuthService
         // Konstante Antwortzeit unabhängig von der Existenz des Users: immer einen BCrypt-Verify
         // gegen einen Dummy-Hash ausführen, statt ihn per || zu überspringen (verhindert
         // Username-Enumeration über Timing).
-        var hash = user?.PasswordHash ?? DummyHash;
-        var passwordOk = BCrypt.Net.BCrypt.Verify(dto.Password, hash);
+        var passwordOk = VerifyPassword(user, dto.Password);
         // Gelöschte/anonymisierte Accounts können sich nicht mehr einloggen (gleiche Antwort wie
         // ein falsches Passwort, damit der Zustand nicht ableitbar ist).
         if (user == null || !passwordOk || user.DeletedAt != null)
@@ -185,12 +203,14 @@ public class AuthService
         };
     }
 
-    public async Task<AuthResponseDto> ChangePasswordAsync(int userId, ChangePasswordDto dto)
+    /// <summary>Passwort ändern — bei Konten ohne Passwort: ein erstes setzen. <paramref name="session"/> bleibt im neuen
+    /// Token erhalten, eine RookHub-Sitzung wird dadurch also nicht zu einer eigenständigen.</summary>
+    public async Task<AuthResponseDto> ChangePasswordAsync(int userId, ChangePasswordDto dto, RookHubSession? session = null)
     {
         var user = await _db.AppUsers.FindAsync(userId)
             ?? throw new KeyNotFoundException("User not found.");
 
-        if (!BCrypt.Net.BCrypt.Verify(dto.CurrentPassword, user.PasswordHash))
+        if (!HasProof(user, dto.CurrentPassword, session))
             throw new UnauthorizedAccessException("Current password is incorrect.");
 
         // Neues Passwort + Stamp-Rotation → alle bisherigen JWTs (alter sstamp-Claim) werden ungültig.
@@ -204,14 +224,17 @@ public class AuthService
 
         // FRISCHES Token mit dem neuen Stamp zurückgeben: der Aufrufer bleibt wirklich eingeloggt
         // (vorher flog er nach Ablauf des Caches still raus, obwohl die UI „bleibt gültig" versprach).
-        return new AuthResponseDto
-        {
-            Token = GenerateJwt(user),
-            Username = user.Username,
-            UserId = user.Id,
-            IsAdmin = user.IsAdmin
-        };
+        return IssueToken(user, session);
     }
+
+    /// <summary>Anmeldung für ein bereits geprüftes Konto.</summary>
+    internal AuthResponseDto IssueToken(AppUser user, RookHubSession? session) => new()
+    {
+        Token = GenerateJwt(user, session),
+        Username = user.Username,
+        UserId = user.Id,
+        IsAdmin = user.IsAdmin
+    };
 
     /// <summary>Reservierte Identitäten der Konto-Anonymisierung (siehe ProfileService.DeleteAccountAsync):
     /// Benutzername „deleted_user_&lt;zahl&gt;" und Adressen unter „@rct.invalid" darf niemand belegen.</summary>
@@ -219,7 +242,7 @@ public class AuthService
     {
         if (username != null && System.Text.RegularExpressions.Regex.IsMatch(username.Trim(), @"^deleted_user_\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             return true;
-        return email != null && email.Trim().EndsWith("@rct.invalid", StringComparison.OrdinalIgnoreCase);
+        return email != null && email.Trim().EndsWith(AppUser.PlaceholderEmailDomain, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Erzeugt einen frischen, kompakten Security-Stamp (Basis für die Token-Invalidierung).</summary>
@@ -238,7 +261,7 @@ public class AuthService
     /// <summary>Signiertes JWT (HMAC-SHA256) mit den Claims sub=UserId, unique_name=Username,
     /// role=Admin (falls Admin) und sstamp=SecurityStamp (falls gesetzt → Token-Invalidierung bei
     /// PW-Änderung). Issuer/Audience/Key aus der Konfiguration; Laufzeit ~30 Tage.</summary>
-    private string GenerateJwt(AppUser user)
+    private string GenerateJwt(AppUser user, RookHubSession? session = null)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(
             _config["Jwt:Key"] ?? throw new InvalidOperationException("JWT key not configured")));
@@ -260,6 +283,10 @@ public class AuthService
         // geprüft; nach Passwort-Änderung passt er nicht mehr → Token ungültig.
         if (user.SecurityStamp != null)
             claims.Add(new Claim("sstamp", user.SecurityStamp));
+
+        // Sitzung aus „Sign in with RookHub": endet, wenn dort das Recht entzogen oder die Bindung gelöst wird.
+        if (session != null)
+            claims.AddRange(session.ToClaims());
 
         var token = new JwtSecurityToken(
             issuer: _config["Jwt:Issuer"],

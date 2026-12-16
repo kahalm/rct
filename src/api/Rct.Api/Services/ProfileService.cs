@@ -25,16 +25,16 @@ public class ProfileService
         _cache = cache;
     }
 
-    /// <summary>Eigenes Profil.</summary>
+    /// <summary>Eigenes Profil. <paramref name="session"/>: Sitzung aus „Sign in with RookHub", sonst null.</summary>
     /// <exception cref="KeyNotFoundException">User existiert nicht.</exception>
-    public async Task<ProfileDto> GetAsync(int userId)
+    public async Task<ProfileDto> GetAsync(int userId, RookHubSession? session = null)
     {
         var user = await _db.AppUsers.FindAsync(userId)
             ?? throw new KeyNotFoundException("User not found.");
         // Anonymisierte Konten sind fuer die Profil-API nicht mehr existent (Restlaufzeit des
         // Auth-Caches darf kein Fenster oeffnen, Review-Finding).
         if (user.DeletedAt != null) throw new KeyNotFoundException("User not found.");
-        return MapToDto(user);
+        return MapToDto(user, session);
     }
 
     /// <summary>
@@ -45,7 +45,7 @@ public class ProfileService
     /// <exception cref="KeyNotFoundException">User existiert nicht.</exception>
     /// <exception cref="InvalidOperationException">Validierungs-/Duplikat-Fehler (Controller → 409).</exception>
     /// <exception cref="UnauthorizedAccessException">E-Mail-Aenderung ohne korrektes Passwort (Controller → 401).</exception>
-    public async Task<ProfileDto> UpdateAsync(int userId, UpdateProfileDto dto)
+    public async Task<ProfileDto> UpdateAsync(int userId, UpdateProfileDto dto, RookHubSession? session = null)
     {
         var user = await _db.AppUsers.FindAsync(userId)
             ?? throw new KeyNotFoundException("User not found.");
@@ -78,7 +78,7 @@ public class ProfileService
                 // Die E-Mail ist der Recovery-Kanal (Passwort-Reset): ein gestohlenes Token allein
                 // darf sie NICHT umbiegen koennen (sonst Token → Mail wechseln → Reset → Uebernahme,
                 // Review-Finding). Darum Passwort-Bestaetigung wie bei Passwortwechsel/Loeschung.
-                if (string.IsNullOrEmpty(dto.CurrentPassword) || !BCrypt.Net.BCrypt.Verify(dto.CurrentPassword, user.PasswordHash))
+                if (!AuthService.HasProof(user, dto.CurrentPassword, session))
                     throw new UnauthorizedAccessException("Current password is required to change the email address.");
                 if (AuthService.IsReservedIdentity(null, email))
                     throw new InvalidOperationException("This email is reserved.");
@@ -98,7 +98,7 @@ public class ProfileService
             // Save) → sauberer 409 statt unbehandeltem 500 (Review-Finding; Muster wie Register).
             throw new InvalidOperationException("Username or email already exists.");
         }
-        return MapToDto(user);
+        return MapToDto(user, session);
     }
 
     /// <summary>Markiert die Trial-Guidelines fuer dieses Konto als gesehen (idempotent) —
@@ -117,7 +117,7 @@ public class ProfileService
     /// </summary>
     /// <exception cref="KeyNotFoundException">User existiert nicht.</exception>
     /// <exception cref="UnauthorizedAccessException">Passwort falsch.</exception>
-    public async Task DeleteAccountAsync(int userId, string password)
+    public async Task DeleteAccountAsync(int userId, string? password, RookHubSession? session = null)
     {
         var user = await _db.AppUsers.FindAsync(userId)
             ?? throw new KeyNotFoundException("User not found.");
@@ -125,7 +125,7 @@ public class ProfileService
         if (user.DeletedAt != null)
             return; // bereits geloescht -> idempotent
 
-        if (string.IsNullOrEmpty(password) || !BCrypt.Net.BCrypt.Verify(password, user.PasswordHash))
+        if (!AuthService.HasProof(user, password, session))
             throw new UnauthorizedAccessException("Password is incorrect.");
 
         // Persoenliche Analysen (Kalkulations-Baeume) sind Nutzerinhalt → hart loeschen.
@@ -140,6 +140,9 @@ public class ProfileService
         user.Username = $"deleted_user_{userId}";
         user.Email = $"deleted-{userId}@rct.invalid";
         AuthService.SetPassword(user, Guid.NewGuid().ToString());
+        // Bindung an RookHub ist ein Personenbezug; danach kann sich dieses RookHub-Konto wieder neu anmelden.
+        user.RookHubUserId = null;
+        user.RookHubConfirmedAt = null;
         user.DeletedAt = DateTime.UtcNow;
 
         try
@@ -161,10 +164,14 @@ public class ProfileService
         _logger.LogInformation("AccountDeleted: user {UserId} anonymized.", userId);
     }
 
-    private static ProfileDto MapToDto(AppUser user) => new()
+    private static ProfileDto MapToDto(AppUser user, RookHubSession? session) => new()
     {
         Username = user.Username,
-        Email = user.Email,
+        Email = user.RealEmail ?? string.Empty,
+        HasPassword = user.HasPassword,
+        RookHubLinked = user.RookHubUserId != null,
+        ViaRookHub = session != null,
+        RookHubFresh = session?.IsFresh ?? false,
         IsAdmin = user.IsAdmin,
         CreatedAt = user.CreatedAt,
     };
