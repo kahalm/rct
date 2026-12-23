@@ -114,7 +114,6 @@ onMicrotaskEmpty → globaler Tick → CheckAlways-Refresh) refresht in 22.1.x u
 mehr — selbst `provideZoneChangeDetection()` + zone.js ändern das nicht (in frischer `ng new`-App
 reproduziert). Symptom hier: Brett/Trial luden nie („Spinner für immer"), Zustand war korrekt
 gesetzt, nur die View blieb stehen; jeder Tastendruck holte alles nach (Event-Marks).
-RookHub (master, 22.1) trägt dieselbe latente Bombe und lebt nur von TranslatePipe-Marks/Events.
 
 ## Build/Dev-Konventionen
 
@@ -130,8 +129,8 @@ RookHub (master, 22.1) trägt dieselbe latente Bombe und lebt nur von TranslateP
 ## Status
 
 Remote: https://github.com/kahalm/rct (public, CI auf main). **LIVE als Stack /opt/stacks/rct**
-(https://rct.oberschmid.homes; Frontend :8092, API :5004; `:dev`-Images, Watchtower zieht nächtlich
-um 02:00 — ein main-Push deployed sich also von selbst). Secrets/Admin-Zugang: /opt/stacks/rct/.env;
+(https://rct.oberschmid.homes; Frontend :8092, API :5004; `:dev`-Images; weder Watchtower noch
+ein Deploy-Webhook — ein main-Push geht erst mit einem Pull im Stack live). Secrets/Admin-Zugang: /opt/stacks/rct/.env;
 TWA-Keystore: /opt/stacks/rct/android-keystore/. v0.2.0 AdminSeeder + 45-Minuten-Hinweis;
 v0.3.0 Profil/Reset/Authoring/PWA/TWA; v0.3.1 Code-Review-Härtung + Dark-Mode (Standard dunkel).
 ACHTUNG: `compose up` im Repo-Verzeichnis kollidiert mit den Live-Containernamen (rct-api/…) —
