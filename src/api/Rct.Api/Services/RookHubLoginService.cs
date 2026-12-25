@@ -33,7 +33,7 @@ public class RookHubLoginService(
         var user = await ActiveUserAsync(userId);
         if (user.RookHubUserId != null)
             throw new RookHubLoginException(409, "alreadyLinked", "This account is already connected to a RookHub account.");
-        if (!AuthService.VerifyPassword(user, password))
+        if (!await AuthService.VerifyPasswordThrottledAsync(cache, user, password))
             throw new RookHubLoginException(401, "password", "Current password is incorrect.");
     }
 

@@ -16,6 +16,24 @@ public class AppDbContext : DbContext
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     public DbSet<ChapterRelease> ChapterReleases => Set<ChapterRelease>();
 
+    /// <summary>
+    /// Führt <paramref name="work"/> in EINER Transaktion aus: alles oder nichts, auch bei <c>ExecuteDelete</c> und
+    /// <c>ExecuteUpdate</c>, die sonst sofort gelten. Nach einem Verbindungsabbruch beginnt die Arbeit von vorn, deshalb müssen alle
+    /// Zeilen, die sie ändert, darin geladen werden.
+    /// </summary>
+    /// <param name="lockUserId">Sperrt zuerst diese Kontozeile: Schreibungen desselben Kontos laufen dann nacheinander.</param>
+    public Task<T> InTransactionAsync<T>(Func<Task<T>> work, CancellationToken ct = default, int? lockUserId = null) =>
+        Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            ChangeTracker.Clear();     // eine Wiederholung beginnt mit frischen Zeilen
+            await using var tx = await Database.BeginTransactionAsync(ct);
+            if (lockUserId is { } userId)
+                await Database.ExecuteSqlAsync($"SELECT Id FROM AppUsers WHERE Id = {userId} FOR UPDATE", ct);
+            var result = await work();
+            await tx.CommitAsync(ct);
+            return result;
+        });
+
     /// <summary>Jede Zeitspalte liest sich als UTC zurück (siehe <see cref="UtcDateTimeConverter"/>) — nur so trägt sie in der
     /// API ein „Z" und wird im Browser zur richtigen Ortszeit.</summary>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)

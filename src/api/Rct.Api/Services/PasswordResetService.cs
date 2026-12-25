@@ -14,7 +14,9 @@ namespace Rct.Api.Services;
 /// Sicherheit:
 /// - Der Roh-Token wird NIE gespeichert (nur SHA-256-Hex) und nur per Mail an die hinterlegte
 ///   Adresse geschickt → wer die Mail nicht hat, kann nicht zuruecksetzen.
-/// - Tokens sind einmalig (<c>UsedAt</c>) und laufen nach <see cref="TokenTtl"/> ab.
+/// - Tokens sind einmalig (<c>UsedAt</c>) und laufen nach <see cref="TokenTtl"/> ab. Ein neuer Link entwertet
+///   die frueheren NICHT (anfordern kann ihn jeder, der die Adresse kennt); erst das Einloesen oder eine
+///   Aenderung von Passwort oder E-Mail beendet alle.
 /// - <see cref="RequestResetAsync"/> verraet NICHT, ob eine Adresse existiert (keine
 ///   User-Enumeration) — der Controller antwortet immer neutral mit 200.
 /// </summary>
@@ -61,8 +63,8 @@ public class PasswordResetService
             return;
         }
 
-        // SMTP aus (kein Email:SmtpHost): SendAsync waere ein stiller Drop — dann wuerden unten
-        // trotzdem die noch gueltigen alten Links entwertet und faelschlich "dispatched" geloggt
+        // SMTP aus (kein Email:SmtpHost): SendAsync waere ein stiller Drop — dann wuerde unten
+        // trotzdem ein nie zugestellter Link gespeichert und faelschlich "dispatched" geloggt
         // (Review-Finding). Ohne Versandweg passiert hier deshalb GAR nichts.
         if (!_email.IsEnabled)
         {
@@ -70,6 +72,32 @@ public class PasswordResetService
             return;
         }
 
+        // Gespeichert wird das Token erst nach dem Versand; bis dahin haelt dieser Eintrag weitere Anfragen
+        // desselben Kontos auf. Er faellt auch bei einem Versandfehler gleich wieder weg.
+        if (!TryBeginDelivery(user.Id))
+        {
+            _logger.LogInformation("PasswordReset: delivery already running for user {UserId} (no mail)", user.Id);
+            return;
+        }
+        try { await DeliverAsync(user, ct); }
+        finally { _cache.Remove(DeliveryKey(user.Id)); }
+    }
+
+    private static readonly object DeliveryLock = new();
+    private static string DeliveryKey(int userId) => $"password-reset-delivery:{userId}";
+
+    private bool TryBeginDelivery(int userId)
+    {
+        lock (DeliveryLock)
+        {
+            if (_cache.TryGetValue(DeliveryKey(userId), out _)) return false;
+            _cache.Set(DeliveryKey(userId), true, RequestCooldown);   // Ablauf nur fuer den Fall, dass ein Versand haengt
+            return true;
+        }
+    }
+
+    private async Task DeliverAsync(AppUser user, CancellationToken ct)
+    {
         // Cooldown je KONTO: wurde eben erst ein Token erzeugt, still nichts tun (neutrale
         // Antwort bleibt — kein Enumeration-Leak, aber Mail-Bombing je Opfer ist gedeckelt).
         var cooldownSince = DateTime.UtcNow - RequestCooldown;
@@ -85,10 +113,8 @@ public class PasswordResetService
         var purgeBefore = DateTime.UtcNow - TimeSpan.FromDays(30);
         await _db.PasswordResetTokens.Where(t => t.ExpiresAt < purgeBefore).ExecuteDeleteAsync(ct);
 
-        // ERST die Mail verschicken, DANN alte Tokens entwerten + das neue persistieren.
-        // Umgekehrt (entwerten+committen vor dem Versand) liess ein SMTP-Ausfall den User mit
-        // NULL funktionierenden Links zurueck: der bereits zugestellte alte Link war entwertet,
-        // der neue kam nie an (Send-Fehler wird bewusst geschluckt, s. u.).
+        // ERST die Mail verschicken, DANN das Token persistieren: scheitert der Versand, gilt auch kein
+        // Mindestabstand, und die naechste Anfrage kann es gleich wieder versuchen.
         var rawToken = GenerateRawToken();
         try
         {
@@ -99,18 +125,11 @@ public class PasswordResetService
         catch (Exception ex)
         {
             // Nicht nach aussen reichen (Enumeration/UX) — aber sichtbar fuers Monitoring.
-            // Nichts entwertet/persistiert → ein frueher zugestellter Link bleibt gueltig.
             _logger.LogError(ex, "PasswordReset: sending mail failed for user {UserId} — existing tokens kept", user.Id);
             return;
         }
 
-        // Frueher angeforderte, noch offene Tokens des Users entwerten (nur das jeweils neueste gilt).
-        var open = await _db.PasswordResetTokens
-            .Where(t => t.UserId == user.Id && t.UsedAt == null)
-            .ToListAsync(ct);
         var now = DateTime.UtcNow;
-        foreach (var t in open) t.UsedAt = now;
-
         _db.PasswordResetTokens.Add(new PasswordResetToken
         {
             UserId = user.Id,
@@ -120,6 +139,14 @@ public class PasswordResetService
         });
         await _db.SaveChangesAsync(ct);
         _logger.LogInformation("PasswordReset: token issued + mail dispatched for user {UserId}", user.Id);
+    }
+
+    /// <summary>Alle noch offenen Links eines Kontos entwerten. Wirkt sofort, auch ohne <c>SaveChanges</c>.</summary>
+    internal static Task RevokeOpenLinksAsync(AppDbContext db, int userId)
+    {
+        DateTime? now = DateTime.UtcNow;
+        return db.PasswordResetTokens.Where(t => t.UserId == userId && t.UsedAt == null)
+            .ExecuteUpdateAsync(t => t.SetProperty(x => x.UsedAt, now));
     }
 
     /// <summary>

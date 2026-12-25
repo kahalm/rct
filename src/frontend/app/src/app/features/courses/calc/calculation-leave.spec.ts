@@ -83,6 +83,29 @@ describe('Kalkulations-Modus beim Verlassen der Seite', () => {
     clearTimeout(p.c.saveTimer);
   });
 
+  it('ein während des ersten Speicherns geleerter Baum wird am Server gelöscht und zählt nicht als bearbeitet', () => {
+    const p = page();
+    p.open(pos());
+    p.draw(treeOf('e4'));
+    p.c.flushSave();
+    const [save] = open('PUT');
+    p.draw(createTree(START));
+    p.c.flushSave();
+    expect(http.match(r => r.method === 'DELETE')).withContext('erst nach der Antwort').toEqual([]);
+
+    save.flush({ bookPuzzleId: POS, updatedAt: '2026-12-01T11:00:00Z' });
+    expect(p.c.positions[0].hasTree).toBeFalse();
+    const deletes = http.match(r => r.method === 'DELETE' && r.url.startsWith(URL));
+    expect(deletes.length).toBe(1);
+    deletes[0].flush(null);
+    expect([p.c.positions[0].hasTree, p.c.hadStoredTree, p.c.saving]).toEqual([false, false, false]);
+
+    p.draw(treeOf('d4'));
+    p.c.flushSave();
+    open('PUT')[0].flush({ bookPuzzleId: POS, updatedAt: '2026-12-01T12:00:00Z' });
+    expect(p.c.positions[0].hasTree).toBeTrue();
+  });
+
   it('überholt eine noch laufende Speicherung; die Zeit behält ihre Marke', () => {
     const p = page();
     p.open(pos());

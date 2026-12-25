@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Rct.Api.DTOs;
 using Rct.Api.Services;
 
@@ -10,6 +11,9 @@ namespace Rct.Api.Controllers;
 [Authorize]
 public class ProfileController : BaseApiController
 {
+    /// <summary>Für die Endpunkte, die ein Passwort prüfen (siehe Program.cs).</summary>
+    public const string RateLimitPolicy = "profile";
+
     private readonly ProfileService _profileService;
 
     public ProfileController(ProfileService profileService)
@@ -24,6 +28,7 @@ public class ProfileController : BaseApiController
     }
 
     [HttpPut("")]
+    [EnableRateLimiting(RateLimitPolicy)]
     public async Task<ActionResult<ProfileDto>> Update([FromBody] UpdateProfileDto dto)
     {
         try
@@ -56,6 +61,7 @@ public class ProfileController : BaseApiController
     /// <summary>Konto loeschen (DSGVO-Anonymisierung) — verlangt das aktuelle Passwort bzw. bei Konten
     /// ohne Passwort eine frische RookHub-Anmeldung.</summary>
     [HttpDelete("account")]
+    [EnableRateLimiting(RateLimitPolicy)]
     public async Task<IActionResult> DeleteAccount([FromBody] DeleteAccountDto dto)
     {
         try

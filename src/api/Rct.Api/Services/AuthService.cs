@@ -52,12 +52,25 @@ public class AuthService
         return usable && ok;
     }
 
+    /// <summary>Passwortprüfung für ein schon angemeldetes Konto, mit derselben Bremse wie bei der Anmeldung: Fehlversuche
+    /// (über alle Stellen, die danach fragen) verzögern die nächste Prüfung, sperren aber nie.</summary>
+    internal static async Task<bool> VerifyPasswordThrottledAsync(IMemoryCache cache, Models.AppUser user, string? password)
+    {
+        var key = $"password-fail:{user.Id}";
+        var delay = LoginThrottleDelay(cache.Get<int?>(key) ?? 0);
+        if (delay > TimeSpan.Zero) await Task.Delay(delay);
+        var ok = VerifyPassword(user, password);
+        if (ok) cache.Remove(key);
+        else RegisterFailure(cache, key);
+        return ok;
+    }
+
     /// <summary>Nachweis für heikle Änderungen (Passwort, E-Mail, Löschen): das Passwort, bei Konten ohne Passwort eine
     /// frische Anmeldung über genau das verbundene RookHub-Konto.</summary>
     /// <exception cref="RookHubLoginException">Konto ohne Passwort und keine frische RookHub-Anmeldung.</exception>
-    internal static bool HasProof(Models.AppUser user, string? password, RookHubSession? session)
+    internal static async Task<bool> HasProofAsync(IMemoryCache cache, Models.AppUser user, string? password, RookHubSession? session)
     {
-        if (user.HasPassword) return VerifyPassword(user, password);
+        if (user.HasPassword) return await VerifyPasswordThrottledAsync(cache, user, password);
         if (session is { IsFresh: true } && session.RookHubUserId == user.RookHubUserId) return true;
         throw new RookHubLoginException(403, "rookhubConfirm", "Please confirm with RookHub first.");
     }
@@ -93,9 +106,22 @@ public class AuthService
 
     private static string LoginFailureKey(string loginName) => "login-fail:" + loginName.Trim().ToLowerInvariant();
 
-    private static void RegisterLoginFailure(string key) =>
-        LoginFailures.Set(key, (LoginFailures.Get<int?>(key) ?? 0) + 1,
+    private static void RegisterFailure(IMemoryCache failures, string key) =>
+        failures.Set(key, (failures.Get<int?>(key) ?? 0) + 1,
             new MemoryCacheEntryOptions { SlidingExpiration = LoginFailureWindow });
+
+    /// <summary>Ist der Benutzername vergeben — als Name ODER als E-Mail eines anderen Kontos? Angemeldet wird mit beidem,
+    /// also darf ein Name keiner fremden Adresse gleichen. Ohne Groß-/Kleinschreibung, wie die Datenbank vergleicht.</summary>
+    internal static Task<bool> IsUsernameTakenAsync(AppDbContext db, string username, int exceptUserId = 0)
+    {
+        var name = username.ToLower();
+        var asEmail = username.Trim().ToLowerInvariant();
+        return db.AppUsers.AnyAsync(u => u.Id != exceptUserId && (u.Username.ToLower() == name || u.Email == asEmail));
+    }
+
+    /// <summary>Gegenstück zu <see cref="IsUsernameTakenAsync"/>; <paramref name="email"/> ist schon normalisiert.</summary>
+    internal static Task<bool> IsEmailTakenAsync(AppDbContext db, string email, int exceptUserId = 0) =>
+        db.AppUsers.AnyAsync(u => u.Id != exceptUserId && (u.Email == email || u.Username.ToLower() == email));
 
     public async Task<AuthResponseDto> RegisterAsync(RegisterDto dto)
     {
@@ -115,9 +141,7 @@ public class AuthService
         // Case-insensitiv prüfen (passend zur case-insensitiven DB-Collation): sonst könnte z. B.
         // "admin" trotz vorhandenem "Admin" die Vorabprüfung passieren und erst am Unique-Index als
         // 500 statt 409 scheitern. E-Mail wird normalisiert gespeichert → exakter Vergleich genügt.
-        if (await _db.AppUsers.AnyAsync(u => u.Username.ToLower() == username.ToLower()))
-            throw new InvalidOperationException("Username or email already in use.");
-        if (await _db.AppUsers.AnyAsync(u => u.Email == email))
+        if (await IsUsernameTakenAsync(_db, username) || await IsEmailTakenAsync(_db, email))
             throw new InvalidOperationException("Username or email already in use.");
 
         var user = new AppUser
@@ -165,18 +189,28 @@ public class AuthService
         // ausdrücklich „für den Login" (Hint auf der Registrierseite) — also muss sie hier auch
         // funktionieren. E-Mail ist lowercase-normalisiert gespeichert → normalisiert vergleichen.
         var normalized = loginName.Trim().ToLower();
-        var user = await _db.AppUsers
-            .FirstOrDefaultAsync(u => u.Username.ToLower() == normalized || u.Email == normalized);
+        // Ältere Konten können so heißen wie die E-Mail eines anderen. Beide bleiben anmeldbar: zuerst das Konto mit
+        // dieser E-Mail, und wenn dessen Passwort nicht passt, das mit diesem Namen.
+        var matches = await _db.AppUsers
+            .Where(u => u.Username.ToLower() == normalized || u.Email == normalized)
+            .OrderByDescending(u => u.Email == normalized).ThenBy(u => u.Id)
+            .ToListAsync();
+        var user = matches.FirstOrDefault();
 
         // Konstante Antwortzeit unabhängig von der Existenz des Users: immer einen BCrypt-Verify
         // gegen einen Dummy-Hash ausführen, statt ihn per || zu überspringen (verhindert
         // Username-Enumeration über Timing).
         var passwordOk = VerifyPassword(user, dto.Password);
+        foreach (var other in matches.Skip(1))
+        {
+            if (passwordOk) break;
+            passwordOk = VerifyPassword(user = other, dto.Password);
+        }
         // Gelöschte/anonymisierte Accounts können sich nicht mehr einloggen (gleiche Antwort wie
         // ein falsches Passwort, damit der Zustand nicht ableitbar ist).
         if (user == null || !passwordOk || user.DeletedAt != null)
         {
-            RegisterLoginFailure(failureKey);
+            RegisterFailure(LoginFailures, failureKey);
             throw new UnauthorizedAccessException("Invalid username or password.");
         }
 
@@ -210,11 +244,12 @@ public class AuthService
         var user = await _db.AppUsers.FindAsync(userId)
             ?? throw new KeyNotFoundException("User not found.");
 
-        if (!HasProof(user, dto.CurrentPassword, session))
+        if (!await HasProofAsync(_cache, user, dto.CurrentPassword, session))
             throw new UnauthorizedAccessException("Current password is incorrect.");
 
         // Neues Passwort + Stamp-Rotation → alle bisherigen JWTs (alter sstamp-Claim) werden ungültig.
         SetPassword(user, dto.NewPassword);
+        await PasswordResetService.RevokeOpenLinksAsync(_db, user.Id);
         await _db.SaveChangesAsync();
 
         // Cache-Eintrag mit dem ALTEN Stamp verwerfen — sonst würde (a) das alte Token bis zu
@@ -237,12 +272,12 @@ public class AuthService
     };
 
     /// <summary>Reservierte Identitäten der Konto-Anonymisierung (siehe ProfileService.DeleteAccountAsync):
-    /// Benutzername „deleted_user_&lt;zahl&gt;" und Adressen unter „@rct.invalid" darf niemand belegen.</summary>
+    /// Benutzername „deleted_user_&lt;zahl&gt;" und Adressen unter „@rct.invalid" (auch als Name) darf niemand belegen.</summary>
     internal static bool IsReservedIdentity(string? username, string? email)
     {
         if (username != null && System.Text.RegularExpressions.Regex.IsMatch(username.Trim(), @"^deleted_user_\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             return true;
-        return email != null && email.Trim().EndsWith(AppUser.PlaceholderEmailDomain, StringComparison.OrdinalIgnoreCase);
+        return new[] { username, email }.Any(v => v != null && v.Trim().EndsWith(AppUser.PlaceholderEmailDomain, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Erzeugt einen frischen, kompakten Security-Stamp (Basis für die Token-Invalidierung).</summary>

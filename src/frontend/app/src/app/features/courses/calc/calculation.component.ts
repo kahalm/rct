@@ -1699,12 +1699,14 @@ export class CalculationComponent implements OnInit, OnDestroy {
       next: res => {
         this.ledger.confirmed(bookPuzzleId, options.writeId, json, this.outbox.has(bookPuzzleId));
         this.setLocalSaveFailed(false);
+        // Inzwischen geleert: die wartende Löschung geht gleich hinterher, dieser Stand ist schon überholt.
+        const deletionWaiting = this.outbox.get(bookPuzzleId) === null;
         if (this.isCurrent(bookPuzzleId)) {
           this.saving = false;
-          this.hadStoredTree = true;
+          if (!deletionWaiting) this.hadStoredTree = true;
           this.savedAt = new Date(res.updatedAt);
         }
-        this.markPositionDone(bookPuzzleId, true);
+        if (!deletionWaiting) this.markPositionDone(bookPuzzleId, true);
         this.finishSend(bookPuzzleId, true);
       },
       error: () => {

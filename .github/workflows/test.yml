@@ -52,5 +52,9 @@ jobs:
           cache-dependency-path: src/frontend/app/package-lock.json
       - run: npm ci
         working-directory: src/frontend/app
+      # karma.conf sucht sonst eine Puppeteer-Shell, die es auf dem Runner nicht gibt.
+      - run: echo "CHROME_BIN=$(command -v google-chrome || command -v chromium || true)" >> "$GITHUB_ENV"
+      - run: npx ng test --watch=false --browsers=ChromeHeadlessNoSandbox
+        working-directory: src/frontend/app
       - run: npx ng build --configuration=production
         working-directory: src/frontend/app

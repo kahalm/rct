@@ -1,0 +1,74 @@
+name: Dependency Audit
+
+# Sucht jede Woche bekannte Lücken in den Abhängigkeiten. Bau und Images hängen nicht daran.
+#   Ausgeliefertes (NuGet der API, npm der Oberfläche): ein Befund ab „high" macht den Lauf rot, GitHub meldet das per Mail.
+#   Bauwerkzeuge (Angular-CLI, Karma, Bubblewrap): nur Warnung samt Liste in der Job-Summary; sie laufen nur beim Bauen.
+# Rechte nur je Job, Actions per Commit-SHA (Regeln: siehe android-twa.yml, geprüft von CiWorkflowTests).
+
+on:
+  schedule:
+    # Montags, abseits der vollen Stunde: dort fallen geplante Läufe bei GitHub gern aus.
+    - cron: '43 5 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  nuget:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet restore src/api/Rct.Api/Rct.Api.csproj
+      - name: NuGet packages of the API
+        run: |
+          rc=0
+          out=$(dotnet list src/api/Rct.Api/Rct.Api.csproj package --vulnerable --include-transitive 2>&1) || rc=$?
+          printf '%s\n' "$out"
+          { echo '## NuGet'; echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # Endet auch mit Befund mit 0. Die Schwere steht direkt vor der Adresse, weitere Meldungen eines Pakets in Folgezeilen.
+          if [ "$rc" -ne 0 ] || grep -Eq '\s(High|Critical)\s+https?://' <<<"$out"; then
+            echo '::error title=NuGet audit::High/critical advisory, or the audit failed (see job summary)'
+            exit 1
+          fi
+
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+      # Vor der Prüfung des Ausgelieferten, damit die Liste auch bei einem Befund dort entsteht.
+      - name: Build tools (warning only)
+        run: |
+          for dir in src/frontend/app twa/bubblewrap; do
+            rc=0
+            out=$(cd "$dir" && npm audit --audit-level=high --package-lock-only 2>&1) || rc=$?
+            printf '%s\n' "$out"
+            { echo "## npm, build tools: $dir"; echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            [ "$rc" -eq 0 ] || echo "::warning title=npm audit::Build tools in $dir have high/critical advisories (see job summary)"
+          done
+      - name: npm packages shipped with the frontend
+        working-directory: src/frontend/app
+        run: |
+          rc=0
+          out=$(npm audit --audit-level=high --omit=dev --package-lock-only 2>&1) || rc=$?
+          printf '%s\n' "$out"
+          { echo '## npm, shipped'; echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then
+            echo '::error title=npm audit::High/critical advisory, or the audit failed (see job summary)'
+            exit 1
+          fi

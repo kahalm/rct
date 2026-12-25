@@ -111,6 +111,38 @@ public class CiWorkflowTests
         }
     }
 
+    /// <summary>Die Abhängigkeiten werden jede Woche geprüft. Ein Befund im Ausgelieferten macht den Lauf rot, hält aber keinen Bau auf;
+    /// kein Lockfile fehlt.</summary>
+    [Fact]
+    public void DependenciesAreAuditedEveryWeek()
+    {
+        var text = Workflow("audit.yml");
+        Assert.Matches(@"(?m)^    - cron: '\d+ \d+ \* \* [0-6]'\s*$", text);
+        Assert.Contains("workflow_dispatch:", text);
+        Assert.DoesNotContain("continue-on-error", text);
+        Assert.DoesNotContain("audit", Workflow(Docker));
+
+        var jobs = Jobs("audit.yml");
+        Assert.Contains("dotnet list src/api/Rct.Api/Rct.Api.csproj package --vulnerable --include-transitive", jobs["nuget"]);
+        Assert.Matches(@"working-directory: src/frontend/app\n(?s:.*)npm audit --audit-level=high --omit=dev(?s:.*)exit 1", jobs["npm"]);
+        var locked = Directory.GetFiles(RepoRoot(), "package-lock.json", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(RepoRoot(), Path.GetDirectoryName(f)!).Replace('\\', '/')).Where(d => !d.Contains("node_modules")).Order(StringComparer.Ordinal);
+        Assert.Contains($"for dir in {string.Join(' ', locked)}; do", jobs["npm"]);
+    }
+
+    /// <summary><c>dotnet list</c> endet auch mit Befund mit 0; gesucht wird die Schwere vor der Adresse, auch in Folgezeilen eines Pakets.</summary>
+    [Theory]
+    [InlineData("   > MimeKit      4.1.0   4.1.0   High       https://github.com/advisories/GHSA-1", true)]
+    [InlineData("                                  Critical   https://github.com/advisories/GHSA-2", true)]
+    [InlineData("   > Some.High    4.1.0   4.1.0   Moderate   https://github.com/advisories/GHSA-3", false)]
+    [InlineData("The given project `Rct.Api` has no vulnerable packages given the current sources.", false)]
+    public void TheNuGetAuditFindsHighAndCritical(string line, bool found)
+    {
+        var pattern = Regex.Match(Jobs("audit.yml")["nuget"], @"grep -Eq '([^']+)'").Groups[1].Value;
+        Assert.NotEqual("", pattern);
+        Assert.Equal(found, Regex.IsMatch(line, pattern));
+    }
+
     [Fact]
     public void Android_OnlyTheSignJobSeesTheSigningKey()
     {

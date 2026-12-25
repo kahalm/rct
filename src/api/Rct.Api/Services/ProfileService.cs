@@ -58,11 +58,11 @@ public class ProfileService
             var username = dto.Username.Trim();
             if (username.Length < 3 || username.Length > 50)
                 throw new InvalidOperationException("Username must be between 3 and 50 characters.");
-            // Case-insensitiv gegen ANDERE pruefen (passend zur case-insensitiven DB-Collation).
-            var lower = username.ToLower();
             if (AuthService.IsReservedIdentity(username, null))
                 throw new InvalidOperationException("This username is reserved.");
-            if (await _db.AppUsers.AnyAsync(u => u.Id != userId && u.Username.ToLower() == lower))
+            // Den unveraenderten Namen schickt das Formular immer mit: ein aelteres Konto, dessen Name einer fremden
+            // Adresse gleicht, soll trotzdem speichern koennen.
+            if (username != user.Username && await AuthService.IsUsernameTakenAsync(_db, username, userId))
                 throw new InvalidOperationException("Username is already taken.");
             user.Username = username;
         }
@@ -78,13 +78,15 @@ public class ProfileService
                 // Die E-Mail ist der Recovery-Kanal (Passwort-Reset): ein gestohlenes Token allein
                 // darf sie NICHT umbiegen koennen (sonst Token → Mail wechseln → Reset → Uebernahme,
                 // Review-Finding). Darum Passwort-Bestaetigung wie bei Passwortwechsel/Loeschung.
-                if (!AuthService.HasProof(user, dto.CurrentPassword, session))
+                if (!await AuthService.HasProofAsync(_cache, user, dto.CurrentPassword, session))
                     throw new UnauthorizedAccessException("Current password is required to change the email address.");
                 if (AuthService.IsReservedIdentity(null, email))
                     throw new InvalidOperationException("This email is reserved.");
-                if (await _db.AppUsers.AnyAsync(u => u.Id != userId && u.Email == email))
+                if (await AuthService.IsEmailTakenAsync(_db, email, userId))
                     throw new InvalidOperationException("Email is already in use.");
                 user.Email = email;
+                // Links, die noch an die alte Adresse gingen, gelten nicht mehr.
+                await PasswordResetService.RevokeOpenLinksAsync(_db, userId);
             }
         }
 
@@ -125,8 +127,20 @@ public class ProfileService
         if (user.DeletedAt != null)
             return; // bereits geloescht -> idempotent
 
-        if (!AuthService.HasProof(user, password, session))
+        if (!await AuthService.HasProofAsync(_cache, user, password, session))
             throw new UnauthorizedAccessException("Password is incorrect.");
+
+        await _db.InTransactionAsync(async () => { await AnonymizeAsync(userId); return true; }, lockUserId: userId);
+        // Auth-Cache verwerfen: sonst validiert das alte Token trotz Rotation bis zu 60 s weiter
+        // (und koennte im Restfenster die anonymisierte Zeile wieder befuellen, Review-Finding).
+        AuthUserValidation.Invalidate(_cache, userId);
+        _logger.LogInformation("AccountDeleted: user {UserId} anonymized.", userId);
+    }
+
+    /// <summary>Der schreibende Teil von <see cref="DeleteAccountAsync"/>, ganz oder gar nicht.</summary>
+    private async Task AnonymizeAsync(int userId)
+    {
+        var user = await _db.AppUsers.SingleAsync(u => u.Id == userId);
 
         // Persoenliche Analysen (Kalkulations-Baeume) sind Nutzerinhalt → hart loeschen.
         // ExecuteDelete statt RemoveRange: die Baeume sind LONGTEXT — sie erst komplett in den
@@ -159,10 +173,6 @@ public class ProfileService
             user.Email = $"deleted-{userId}-{salt}@rct.invalid";
             await _db.SaveChangesAsync();
         }
-        // Auth-Cache verwerfen: sonst validiert das alte Token trotz Rotation bis zu 60 s weiter
-        // (und koennte im Restfenster die anonymisierte Zeile wieder befuellen, Review-Finding).
-        AuthUserValidation.Invalidate(_cache, userId);
-        _logger.LogInformation("AccountDeleted: user {UserId} anonymized.", userId);
     }
 
     private static ProfileDto MapToDto(AppUser user, RookHubSession? session) => new()

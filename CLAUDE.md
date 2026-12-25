@@ -69,6 +69,17 @@ Breakdown-Video: https://www.youtube.com/watch?v=EgDwm7AOLTg (`CalculationServic
   `AuthService.VerifyPassword`/`HasProof` prüfen, Adressen nur über `AppUser.RealEmail` zeigen oder anschreiben. Passwort
   setzen, E-Mail setzen und Konto löschen verlangen dort eine höchstens 10 min alte RookHub-Anmeldung.
 
+## Konten und Passwörter
+
+- Angemeldet wird mit Benutzername ODER E-Mail, deshalb darf ein Name nie die E-Mail eines anderen Kontos sein (und umgekehrt): neue
+  Stellen prüfen über `AuthService.IsUsernameTakenAsync`/`IsEmailTakenAsync`. Bestehende Überschneidungen bleiben beide anmeldbar.
+- Falsche Passwörter bremsen (bis 4 s je Prüfung), sperren aber nie. Bei angemeldeten Konten über `VerifyPasswordThrottledAsync`/`HasProofAsync`
+  prüfen und dem Endpunkt eine Rate-Limit-Policy geben (`auth` bzw. `profile`, je 10/min und Adresse).
+- Reset-Links: ein neuer entwertet die früheren nicht (anfordern kann ihn jeder); Einlösen und jede Änderung von Passwort oder E-Mail beenden alle.
+- Beispielwerte aus dem Repo (`PlaceholderSecrets`): als `Jwt:Key` startet die API damit nur in Development, `ADMIN_PASSWORD` und das
+  RookHub-Geheimnis gelten als nicht gesetzt. Das Admin-Konto aus der `.env` entsteht nur, solange es keinen aktiven Admin gibt.
+- `ExecuteDelete`/`ExecuteUpdate` wirken sofort: dürfen sie nur zusammen mit einem `SaveChanges` gelten, beides in `AppDbContext.InTransactionAsync`.
+
 ## Rechenzeit an RookHub (seit v0.12.0)
 
 - `CalculationService` bucht jede Schreibung in EINER Transaktion mit Sperre auf der Kontozeile (`InUserTransactionAsync`) und hält die
@@ -138,6 +149,8 @@ gesetzt, nur die View blieb stehen; jeder Tastendruck holte alles nach (Event-Ma
 - Workflows: `permissions: {}` oben, Rechte je Job; Actions nur per Commit-SHA mit Versionskommentar, dieselbe Action überall
   auf demselben Stand; Secrets nur über `env:`/`with:`, Android-Schlüssel nur im `sign`-Job. Geprüft von `CiWorkflowTests`
   (ohne DB: `dotnet test --filter FullyQualifiedName~CiWorkflowTests`).
+- `audit.yml` sucht montags bekannte Lücken: ab „high" in Ausgeliefertem (NuGet der API, npm ohne dev) wird der Lauf rot (Mail von GitHub),
+  Bauwerkzeuge geben nur eine Warnung. Bau und Images hängen nicht daran.
 - Versionskonvention wie RookHub: `src/environments/changelog.ts` (APP_VERSION, nur typografische „…").
 
 ## Status

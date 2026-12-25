@@ -45,10 +45,7 @@ try
                 errorNumbersToAdd: null)));
 
     // JWT Authentication
-    var jwtKey = builder.Configuration["Jwt:Key"]
-        ?? throw new InvalidOperationException("JWT key not configured");
-    if (Encoding.UTF8.GetBytes(jwtKey).Length < 32)
-        throw new InvalidOperationException("JWT key must be at least 32 bytes for HMAC-SHA256");
+    var jwtKey = PlaceholderSecrets.RequireJwtKey(builder.Configuration, builder.Environment);
     builder.Services.AddAuthentication(options =>
     {
         options.DefaultScheme = "Bearer";
@@ -167,6 +164,8 @@ try
                 });
         options.AddPolicy("auth", ctx => PerIpFixedWindow(ctx, 10));
         options.AddPolicy(Rct.Api.Controllers.RookHubAuthController.RateLimitPolicy, ctx => PerIpFixedWindow(ctx, 30));
+        // So eng wie "auth", aber ein eigener Topf: Änderungen am Profil sollen keine Anmeldeversuche verbrauchen.
+        options.AddPolicy(Rct.Api.Controllers.ProfileController.RateLimitPolicy, ctx => PerIpFixedWindow(ctx, 10));
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     });
 
@@ -208,8 +207,8 @@ try
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         db.Database.Migrate();
         await Rct.Api.Services.RctSeeder.SeedAsync(db);
-        // Admin-Konto aus ADMIN_USERNAME/ADMIN_PASSWORD(/ADMIN_EMAIL) — nur wenn es noch nicht
-        // existiert; Platzhalter 'change_me' wird verweigert (siehe AdminSeeder).
+        // Admin-Konto aus ADMIN_USERNAME/ADMIN_PASSWORD(/ADMIN_EMAIL) — nur solange es keinen Admin
+        // gibt; Platzhalter 'change_me' wird verweigert (siehe AdminSeeder).
         await Rct.Api.Services.AdminSeeder.SeedAsync(db, app.Configuration);
     }
 

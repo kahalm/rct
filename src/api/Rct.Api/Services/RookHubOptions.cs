@@ -15,7 +15,7 @@ public sealed record RookHubOptions(string BaseUrl, string ApiUrl, string Shared
     {
         var secret = config["RookHub:SharedSecret"]?.Trim();
         if (string.IsNullOrEmpty(secret) || secret.Length < MinSecretLength
-            || secret.StartsWith("change_me", StringComparison.OrdinalIgnoreCase)) return null;
+            || PlaceholderSecrets.IsPlaceholder(secret)) return null;
         // Der Browser wird nur verschlüsselt losgeschickt (Ausnahme: lokaler Rechner). Die Server-Adresse darf im
         // eigenen Netz http sein.
         var baseUrl = Origin(config["RookHub:BaseUrl"], allowHttp: false);

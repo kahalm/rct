@@ -425,15 +425,7 @@ public class CalculationService
     /// Verbindung in dieselbe Kontozeile — hier drin wartete das auf sich selbst.</para>
     /// </summary>
     private Task<T> InUserTransactionAsync<T>(int userId, Func<Task<T>> work, CancellationToken ct) =>
-        _db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
-        {
-            _db.ChangeTracker.Clear();     // Wiederholung nach einem Verbindungsabbruch beginnt mit frischen Zeilen
-            await using var tx = await _db.Database.BeginTransactionAsync(ct);
-            await _db.Database.ExecuteSqlAsync($"SELECT Id FROM AppUsers WHERE Id = {userId} FOR UPDATE", ct);
-            var result = await work();
-            await tx.CommitAsync(ct);
-            return result;
-        });
+        _db.InTransactionAsync(work, ct, lockUserId: userId);
 
     /// <summary>Wendet die Trainings-Werte an und bucht die dabei WIRKLICH neu angerechneten Sekunden auf den heutigen UTC-Tag
     /// (<see cref="TrainingDay"/>) — UTC, weil RookHub seine Trainingstage so schneidet.</summary>
@@ -772,7 +764,8 @@ public class CalculationService
     /// Name/Termine/Video. Eine Stellung mit UNVERAENDERTER FEN behaelt ihre Id — und damit alle
     /// Analysen, Festlegungen und Zeiten, die daran haengen; nur wirklich verschwundene Stellungen
     /// werden samt ihrer Analysen geloescht (FK ist Restrict, die Baeume muessen zuerst weg).
-    /// Rounds/Titel werden in Listenreihenfolge neu vergeben.
+    /// Rounds/Titel werden in Listenreihenfolge neu vergeben. Alles in einer Transaktion: scheitert das Speichern,
+    /// bleiben auch die Analysen.
     /// </summary>
     /// <exception cref="KeyNotFoundException">Buch/Kapitel unbekannt.</exception>
     /// <exception cref="ArgumentException">Leerer Name oder leere Liste.</exception>
@@ -790,6 +783,14 @@ public class CalculationService
         // Ein leeres Kapitel waere ein Loeschen mit der falschen Geste — dafuer gibt es keinen Weg.
         if (positions.Count == 0) throw new ArgumentException("A chapter needs at least one position.");
 
+        return await _db.InTransactionAsync(
+            () => ReplaceChapterCoreAsync(bookId, oldName, name, positions, releaseAt, testerReleaseAt, videoUrl, ct), ct);
+    }
+
+    private async Task<(int Kept, int Added, int Removed)> ReplaceChapterCoreAsync(int bookId,
+        string oldName, string name, IReadOnlyList<FenListParser.ParsedFen> positions,
+        DateTime? releaseAt, DateTime? testerReleaseAt, string? videoUrl, CancellationToken ct)
+    {
         var existing = await _db.BookPuzzles
             .Where(bp => bp.BookId == bookId && bp.Chapter == oldName)
             .OrderBy(bp => bp.Id).ToListAsync(ct);
