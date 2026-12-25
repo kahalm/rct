@@ -5,10 +5,16 @@ on:
   pull_request:
     branches: [main]
 
+# Rechte nur je Job, Actions per Commit-SHA (Regeln: siehe android-twa.yml, geprüft von CiWorkflowTests).
+permissions: {}
+
 jobs:
   # Die Tests brauchen eine echte MariaDB (Transaktionen, Sperren, Migrationen).
   build-api:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     services:
       mariadb:
         image: mariadb:11
@@ -21,8 +27,10 @@ jobs:
     env:
       RCT_TEST_MYSQL: server=127.0.0.1;port=3306;user=root;password=test
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: '10.0.x'
       - run: dotnet build src/api/Rct.Api/Rct.Api.csproj -c Release
@@ -30,9 +38,14 @@ jobs:
 
   build-frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
           cache: 'npm'

@@ -135,6 +135,9 @@ gesetzt, nur die View blieb stehen; jeder Tastendruck holte alles nach (Event-Ma
 - CI: Push auf `main` → `:dev`-Images (ghcr.io/kahalm/rct-api|rct-frontend), Tag `v*` → `:latest`.
   Gate: Build + `tests/Rct.Api.Tests` gegen eine MariaDB. Lokal `RCT_TEST_MYSQL="server=127.0.0.1;port=…;user=root;password=…"` auf einen
   Wegwerf-Container setzen (nie die Live-DB), dann `cd tests/Rct.Api.Tests && dotnet test`.
+- Workflows: `permissions: {}` oben, Rechte je Job; Actions nur per Commit-SHA mit Versionskommentar, dieselbe Action überall
+  auf demselben Stand; Secrets nur über `env:`/`with:`, Android-Schlüssel nur im `sign`-Job. Geprüft von `CiWorkflowTests`
+  (ohne DB: `dotnet test --filter FullyQualifiedName~CiWorkflowTests`).
 - Versionskonvention wie RookHub: `src/environments/changelog.ts` (APP_VERSION, nur typografische „…").
 
 ## Status

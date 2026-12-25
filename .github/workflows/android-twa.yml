@@ -1,8 +1,13 @@
 name: Build Android TWA (AAB+APK)
 
 # Manuell ausgelöst: baut aus twa/twa-manifest.json ein signiertes AAB + APK und lädt
-# beides als Workflow-Artefakt hoch (Muster aus RookHub, ohne Release-Publish — das wird
-# nachgerüstet, sobald RCT v*-Tags nutzt).
+# beides als Workflow-Artefakt `rct-android` hoch (ohne Release-Publish).
+#
+# Zwei Jobs, damit der Signaturschlüssel nie neben fremdem Code liegt:
+#   build — Toolchain + Bubblewrap (npm-Baum aus twa/bubblewrap/package-lock.json), baut UNSIGNIERT, ohne Secrets.
+#   sign  — nur apksigner (Build-Tools des Runner-SDKs) und jarsigner (JDK); die Secrets gibt es nur hier.
+# Regeln aller Workflows (geprüft von tests/Rct.Api.Tests/CiWorkflowTests.cs): Rechte nur je Job, jede Action per
+# Commit-SHA mit der Version als Kommentar, dieselbe Action überall auf demselben Stand, Secrets nur über env/with.
 #
 # Benötigte Repository-Secrets:
 #   ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_PASSWORD (Alias: rct)
@@ -10,33 +15,55 @@ name: Build Android TWA (AAB+APK)
 on:
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      key_alias: ${{ steps.manifest.outputs.key_alias }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v5
+      # Der sign-Job hat keinen Checkout; er bekommt den Schlüssel-Alias von hier.
+      - name: Read key alias from manifest
+        id: manifest
+        run: echo "key_alias=$(jq -er '.signingKey.alias' twa/twa-manifest.json)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           accept-android-sdk-licenses: true
 
+      # Die Stände, die Bubblewrap 1.25.0 braucht (BUILD_TOOLS_VERSION 36.1.0, compileSdkVersion 36). Fehlen die
+      # Build-Tools, fragt Bubblewrap interaktiv nach — ohne TTY ein Abbruch.
       - name: Install required Android SDK packages
-        run: sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.1.0"
 
+      # Beim Anheben gemeinsam ändern: twa/bubblewrap/package.json, das Lockfile (`npm install --package-lock-only
+      # --ignore-scripts`) und die Build-Tools-Version hier und im sign-Job.
       - name: Install Bubblewrap CLI
-        run: npm install -g @bubblewrap/cli
+        working-directory: twa/bubblewrap
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
 
-      # Bubblewrap erkennt JDK/SDK nicht automatisch und fragt sonst interaktiv (Exit 130 in CI).
+      # Bubblewrap erkennt JDK/SDK nicht automatisch und fragt sonst interaktiv (Exit 130 in CI). Im SDK erwartet es
+      # `tools/` oder `bin/` mit bin/sdkmanager; das Runner-Image hat das nicht, also dorthin verlinken.
       - name: Configure Bubblewrap (use preinstalled JDK + SDK)
         run: |
           mkdir -p "$HOME/.bubblewrap"
@@ -46,24 +73,77 @@ jobs:
             "androidSdkPath": "${ANDROID_SDK_ROOT}"
           }
           CFG
-
-      - name: Restore signing keystore
-        working-directory: twa
-        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android.keystore
+          if [ ! -e "$ANDROID_SDK_ROOT/tools" ] && [ ! -e "$ANDROID_SDK_ROOT/bin" ]; then
+            ln -s "$(dirname "$(dirname "$(command -v sdkmanager)")")" "$ANDROID_SDK_ROOT/tools"
+          fi
 
       - name: Generate Android project from manifest
         working-directory: twa
         run: bubblewrap update --skipVersionUpgrade
 
-      - name: Build signed AAB + APK
+      - name: Build unsigned AAB + APK
+        working-directory: twa
+        run: |
+          bubblewrap build --skipPwaValidation --skipSigning
+          mkdir -p unsigned
+          cp app-release-unsigned-aligned.apk unsigned/app-release-unsigned-aligned.apk
+          cp app/build/outputs/bundle/release/app-release.aab unsigned/app-release-unsigned.aab
+
+      - name: Upload unsigned AAB + APK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rct-android-unsigned
+          path: twa/unsigned/
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Kein Checkout, kein Schreibrecht: hier liegt der Schlüssel.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: rct-android-unsigned
+          path: twa
+
+      - name: Provide apksigner (build-tools 36.1.0)
+        run: |
+          bt="$ANDROID_HOME/build-tools/36.1.0"
+          if [ ! -x "$bt/apksigner" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;36.1.0" >/dev/null
+          fi
+          test -x "$bt/apksigner"
+          echo "$bt" >> "$GITHUB_PATH"
+
+      # Passwörter nur aus der Umgebung (env:/:env), der Keystore liegt außerhalb des Arbeitsordners und ist
+      # nach dem Schritt weg.
+      - name: Sign APK + AAB
         working-directory: twa
         env:
-          BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          BUBBLEWRAP_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: bubblewrap build --skipPwaValidation
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ needs.build.outputs.key_alias }}
+        run: |
+          ks="$RUNNER_TEMP/android.keystore"
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ks"
+          apksigner sign --ks "$ks" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out app-release-signed.apk app-release-unsigned-aligned.apk
+          js="${JAVA_HOME:-}/bin/jarsigner"; [ -x "$js" ] || js=jarsigner
+          "$js" -sigalg SHA256withRSA -digestalg SHA-256 -keystore "$ks" \
+            -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD \
+            -signedjar app-release-bundle.aab app-release-unsigned.aab "$KEY_ALIAS"
+          # Fingerabdruck ins Log: muss dem in assetlinks.json entsprechen.
+          apksigner verify --print-certs app-release-signed.apk
 
       - name: Upload AAB + APK
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: rct-android
           path: |
