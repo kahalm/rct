@@ -156,8 +156,7 @@ public class ProfileService
         user.Email = $"deleted-{userId}@rct.invalid";
         AuthService.SetPassword(user, Guid.NewGuid().ToString());
         // Bindung an RookHub ist ein Personenbezug; danach kann sich dieses RookHub-Konto wieder neu anmelden.
-        user.RookHubUserId = null;
-        user.RookHubConfirmedAt = null;
+        user.DisconnectRookHub();
         user.DeletedAt = DateTime.UtcNow;
 
         try
@@ -181,6 +180,7 @@ public class ProfileService
         Email = user.RealEmail ?? string.Empty,
         HasPassword = user.HasPassword,
         RookHubLinked = user.RookHubUserId != null,
+        RookHubUsername = user.RookHubUsername,
         ViaRookHub = session != null,
         RookHubFresh = session?.IsFresh ?? false,
         IsAdmin = user.IsAdmin,

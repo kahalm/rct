@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Rct.Api.Models;
@@ -12,28 +11,10 @@ public class PasswordResetTests(TestDb db) : IClassFixture<TestDb>, IAsyncLifeti
 {
     private const string NewPassword = "a brand new password";
 
-    private sealed class FakeMail : IEmailSender
-    {
-        public readonly List<(string To, string Text)> Sent = [];
-        public bool Down;
-        /// <summary>Hält den Versand an, bis der Test ihn freigibt.</summary>
-        public TaskCompletionSource? Hold;
-        public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public bool IsEnabled => true;
-
-        public async Task SendAsync(string toEmail, string subject, string htmlBody, string textBody, CancellationToken ct = default)
-        {
-            if (Down) throw new IOException("smtp down");
-            lock (Sent) Sent.Add((toEmail, textBody));
-            Started.TrySetResult();
-            if (Hold != null) await Hold.Task;
-        }
-
-        public string Token(int mail) => Uri.UnescapeDataString(Regex.Match(Sent[mail].Text, @"token=(\S+)").Groups[1].Value);
-    }
-
     private readonly FakeMail _mail = new();
-    private readonly ServiceProvider _sp = db.Services();
+    private static readonly FakeRookHub RookHub = new() { Allowed = [] };
+    private static int _ids = 8000;
+    private readonly ServiceProvider _sp = db.Services(RookHub);
 
     public Task InitializeAsync() => Task.CompletedTask;
     public async Task DisposeAsync() => await _sp.DisposeAsync();
@@ -45,7 +26,13 @@ public class PasswordResetTests(TestDb db) : IClassFixture<TestDb>, IAsyncLifeti
     }
 
     private Task RequestAsync(AppUser user) => Run(s => s.RequestResetAsync(user.Email));
-    private Task ResetAsync(string token) => Run(s => s.ResetPasswordAsync(token, NewPassword));
+    private Task ResetAsync(string token, bool disconnect = false) => Run(s => s.ResetPasswordAsync(token, NewPassword, disconnect));
+    private async Task<(bool Linked, string? Name)> InfoAsync(string token)
+    {
+        await using var ctx = db.Open();
+        var info = await ActivatorUtilities.CreateInstance<PasswordResetService>(_sp, ctx, _mail).GetResetInfoAsync(token);
+        return (info.RookHubLinked, info.RookHubUsername);
+    }
     private Task RefusedAsync(string token) => Assert.ThrowsAsync<UnauthorizedAccessException>(() => ResetAsync(token));
 
     /// <summary>Alle bisherigen Links dieses Kontos älter machen.</summary>
@@ -152,5 +139,78 @@ public class PasswordResetTests(TestDb db) : IClassFixture<TestDb>, IAsyncLifeti
                 .ChangePasswordAsync(user.Id, new() { CurrentPassword = TestDb.Password, NewPassword = "changed in the profile" });
         }
         await RefusedAsync(_mail.Token(0));
+    }
+
+    /// <summary>Konto, das <paramref name="connected"/> mit RookHub verbunden ist, samt frischem Reset-Link.</summary>
+    private async Task<(AppUser User, string Token)> LinkFor(bool connected, string? name = "Magnus")
+    {
+        var user = await db.AddAccountAsync(u =>
+        {
+            if (connected) (u.RookHubUserId, u.RookHubUsername, u.RookHubConfirmedAt) = (Interlocked.Increment(ref _ids), name, DateTime.UtcNow);
+        });
+        await RequestAsync(user);
+        return (user, _mail.Token(_mail.Sent.Count - 1));
+    }
+
+    /// <summary>In welches Konto führt „Sign in with RookHub" jetzt?</summary>
+    private async Task<int> SignInWithRookHubAsync(int rookHubId)
+    {
+        using var scope = _sp.CreateScope();
+        var code = "code" + rookHubId;
+        RookHub.Codes[code] = (rookHubId, "Magnus");
+        return (await scope.ServiceProvider.GetRequiredService<RookHubLoginService>()
+            .CompleteAsync(RookHubFlowCookie.New(RookHubFlowMode.Login, null, null), code, null, default))!.UserId;
+    }
+
+    [Fact]
+    public async Task AValidLink_TellsWhichRookHubAccountIsConnected()
+    {
+        Assert.Equal((true, "Magnus"), await InfoAsync((await LinkFor(connected: true)).Token));
+        Assert.Equal((true, null), await InfoAsync((await LinkFor(connected: true, name: null)).Token));
+        Assert.Equal((false, null), await InfoAsync((await LinkFor(connected: false)).Token));
+    }
+
+    [Fact]
+    public async Task WithoutAValidLink_NothingIsTold()
+    {
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => InfoAsync("made-up"));
+        var (_, used) = await LinkFor(connected: true);
+        await InfoAsync(used);                          // Ansehen verbraucht ihn nicht
+        await ResetAsync(used);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => InfoAsync(used));
+        var (user, expired) = await LinkFor(connected: true);
+        await AgeAsync(user, PasswordResetService.TokenTtl + TimeSpan.FromMinutes(1));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => InfoAsync(expired));
+    }
+
+    [Fact]
+    public async Task ResettingWithDisconnect_KeepsTheRookHubAccountOut()
+    {
+        var (user, token) = await LinkFor(connected: true);
+        await ResetAsync(token, disconnect: true);
+        var after = await db.AccountAsync(user.Id);
+        Assert.Equal((null, null, null), (after.RookHubUserId, after.RookHubUsername, after.RookHubConfirmedAt));
+        Assert.True(AuthService.VerifyPassword(after, NewPassword));
+        Assert.NotEqual(user.Id, await SignInWithRookHubAsync(user.RookHubUserId!.Value));
+    }
+
+    [Fact]
+    public async Task ResettingWithoutDisconnect_KeepsTheConnection()
+    {
+        // Auch bei einem Konto, das über RookHub entstanden ist: die nächste Anmeldung dort findet dasselbe Konto.
+        var (user, token) = await LinkFor(connected: true);
+        await using (var ctx = db.Open())
+            await ctx.AppUsers.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, ""));
+        await ResetAsync(token);
+        Assert.Equal(user.Id, await SignInWithRookHubAsync(user.RookHubUserId!.Value));
+    }
+
+    [Fact]
+    public async Task ARefusedLink_DisconnectsNothing()
+    {
+        var (user, token) = await LinkFor(connected: true);
+        await AgeAsync(user, PasswordResetService.TokenTtl + TimeSpan.FromMinutes(1));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => ResetAsync(token, disconnect: true));
+        Assert.Equal(user.RookHubUserId, (await db.AccountAsync(user.Id)).RookHubUserId);
     }
 }

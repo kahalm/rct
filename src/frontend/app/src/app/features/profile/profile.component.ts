@@ -102,6 +102,8 @@ import { extractHttpErrorMessage } from '../../core/http-error';
           <mat-card-content>
             @if (rookHubLinked) {
               <div class="profile-form">
+                <p class="linked">{{ (rookHubUsername ? 'profile.rookhub.linkedTo' : 'profile.rookhub.linkedUnknown') | translate: { name: rookHubUsername } }}</p>
+                @if (!rookHubUsername) { <p class="hint">{{ 'profile.rookhub.nameLater' | translate }}</p> }
                 <p class="hint">{{ (hasPassword ? 'profile.rookhub.linked' : 'profile.rookhub.linkedOnly') | translate }}</p>
                 <p class="hint">{{ 'profile.rookhub.timeHint' | translate }}</p>
                 @if (hasPassword) {
@@ -151,6 +153,7 @@ import { extractHttpErrorMessage } from '../../core/http-error';
     mat-form-field { width: 100%; }
     .muted { opacity: 0.7; }
     .hint { margin: 0; font-size: 0.9rem; }
+    .linked { margin: 0; overflow-wrap: anywhere; }
     .confirm-note { background: rgba(144, 202, 249, 0.15); border-left: 3px solid #90caf9; padding: 0.75rem 1rem; border-radius: 4px; font-size: 0.9rem; }
     .confirm-note p { margin: 0 0 0.75rem; }
     .danger-card { border: 1px solid rgba(244, 67, 54, 0.45); }
@@ -180,6 +183,8 @@ export class ProfileComponent implements OnInit {
   // Karte „RookHub-Konto"
   hasPassword = true;
   rookHubLinked = false;
+  /** null: verbunden, aber der Name ist noch nicht bekannt. */
+  rookHubUsername: string | null = null;
   rookHubEnabled = false;
   rookHubPassword = '';
   busyRookHub = false;
@@ -224,6 +229,7 @@ export class ProfileComponent implements OnInit {
     this.originalEmail = p.email.toLowerCase();
     this.hasPassword = p.hasPassword;
     this.rookHubLinked = p.rookHubLinked;
+    this.rookHubUsername = p.rookHubUsername;
     this.viaRookHub = p.viaRookHub;
     this.rookHubFresh = p.rookHubFresh;
   }

@@ -1,6 +1,6 @@
 // Single-Source der App-Version (Konvention aus RookHub übernommen: environment.ts re-exportiert
 // APP_VERSION von hier; im Changelog nur typografische Anführungszeichen „…" verwenden).
-export const APP_VERSION = '0.12.2';
+export const APP_VERSION = '0.13.0';
 
 export interface ChangelogEntry {
   version: string;
@@ -10,6 +10,11 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '0.13.0', date: '2026-12-25', changes: [
+    { en: 'Setting a new password: if a RookHub account is connected, you can disconnect it in the same step.' },
+    { en: 'Profile: shows which RookHub account is connected and lets you disconnect it with your password.' },
+    { en: 'You get an email when a RookHub account is connected to your account.' },
+  ] },
   { version: '0.12.2', date: '2026-12-25', changes: [
     { en: 'When a chapter is edited, your analyses of unchanged positions stay.' },
     { en: 'Password reset: several links can be valid at the same time until one is used or the password changes.' },

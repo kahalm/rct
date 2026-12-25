@@ -79,13 +79,23 @@ public class AuthController : BaseApiController
         return Ok(new { message = "If the address exists, a reset link has been sent." });
     }
 
+    /// <summary>Was die Seite zu diesem Link anbietet. POST, damit der Link in keinem Log steht; ohne gültigen Link dieselbe
+    /// 401 wie beim Einlösen.</summary>
+    [HttpPost("reset-password/info")]
+    public async Task<ActionResult<ResetInfoDto>> ResetInfo([FromBody] ResetLinkDto dto)
+    {
+        Response.Headers.CacheControl = "no-store";
+        try { return Ok(await _resetService.GetResetInfoAsync(dto.Token)); }
+        catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = ex.Message }); }
+    }
+
     /// <summary>„Passwort vergessen", Schritt 2: neues Passwort mit dem Token aus der Mail setzen.</summary>
     [HttpPost("reset-password")]
     public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDto dto)
     {
         try
         {
-            await _resetService.ResetPasswordAsync(dto.Token, dto.NewPassword);
+            await _resetService.ResetPasswordAsync(dto.Token, dto.NewPassword, dto.DisconnectRookHub);
             return NoContent();
         }
         catch (UnauthorizedAccessException ex)

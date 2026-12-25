@@ -11,6 +11,12 @@ export interface AuthResponse {
   isAdmin: boolean;
 }
 
+export interface ResetInfo {
+  rookHubLinked: boolean;
+  /** null, solange der Name nicht bekannt ist. */
+  rookHubUsername: string | null;
+}
+
 /**
  * Auth-Zustand (JWT in localStorage) — aus RookHub portiert und auf RCT reduziert:
  * kein Impersonation/RBAC/Offline/Discord/Anon-Claim; E-Mail ist bei der Registrierung PFLICHT.
@@ -99,8 +105,13 @@ export class AuthService {
   }
 
   /** Neues Passwort mit dem Einmal-Token aus der Reset-Mail setzen (401 bei ungültig/abgelaufen). */
-  resetPassword(token: string, newPassword: string): Observable<void> {
-    return this.http.post<void>(`${this.apiUrl}/reset-password`, { token, newPassword });
+  resetPassword(token: string, newPassword: string, disconnectRookHub: boolean): Observable<void> {
+    return this.http.post<void>(`${this.apiUrl}/reset-password`, { token, newPassword, disconnectRookHub });
+  }
+
+  /** Ist das Konto zu diesem Reset-Link mit RookHub verbunden? 401 ohne gültigen Link. */
+  resetInfo(token: string): Observable<ResetInfo> {
+    return this.http.post<ResetInfo>(`${this.apiUrl}/reset-password/info`, { token });
   }
 
   /** Eigenes Konto endgültig löschen (Passwort bzw. frische RookHub-Bestätigung); bei Erfolg wird sofort ausgeloggt. */

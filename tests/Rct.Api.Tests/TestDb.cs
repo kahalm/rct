@@ -131,8 +131,8 @@ public sealed class TestDb : IAsyncLifetime
         return await db.TrainingDays.AsNoTracking().Where(d => d.UserId == userId).OrderBy(d => d.Day).ToListAsync();
     }
 
-    /// <summary>Alles, was Trainer und Abgleich brauchen; <paramref name="http"/> spielt RookHub.</summary>
-    public ServiceProvider Services(HttpMessageHandler? http = null, bool configured = true, string? videos = null)
+    /// <summary>Alles, was Trainer und Abgleich brauchen; <paramref name="http"/> spielt RookHub, <paramref name="mail"/> den Mailversand.</summary>
+    public ServiceProvider Services(HttpMessageHandler? http = null, bool configured = true, string? videos = null, IEmailSender? mail = null)
     {
         var values = new Dictionary<string, string?>
         {
@@ -150,6 +150,7 @@ public sealed class TestDb : IAsyncLifetime
         s.AddScoped<ProfileService>();
         s.AddScoped<CalculationService>();
         s.AddScoped<RookHubLoginService>();
+        s.AddSingleton(mail ?? new FakeMail());
         s.AddSingleton<VideoLibrary>();
         s.AddScoped<VideoService>();
         s.AddHttpClient<RookHubClient>().ConfigurePrimaryHttpMessageHandler(() => http ?? new FakeRookHub());

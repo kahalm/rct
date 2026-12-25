@@ -8,6 +8,8 @@ export interface Profile {
   email: string;
   hasPassword: boolean;
   rookHubLinked: boolean;
+  /** Name des verbundenen RookHub-Kontos; null, solange er nicht bekannt ist. */
+  rookHubUsername: string | null;
   /** Diese Sitzung stammt aus „Sign in with RookHub". */
   viaRookHub: boolean;
   /** Frisch genug über RookHub angemeldet, um ohne Passwort Heikles zu ändern. */

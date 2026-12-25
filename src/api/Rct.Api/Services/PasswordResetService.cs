@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Rct.Api.Data;
+using Rct.Api.DTOs;
 using Rct.Api.Models;
 
 namespace Rct.Api.Services;
@@ -149,28 +150,30 @@ public class PasswordResetService
             .ExecuteUpdateAsync(t => t.SetProperty(x => x.UsedAt, now));
     }
 
+    /// <summary>Was die Seite „neues Passwort setzen" zu diesem Link anbietet; der Link bleibt gueltig.</summary>
+    /// <exception cref="UnauthorizedAccessException">Link ungueltig — ununterscheidbar vom Einloesen.</exception>
+    public async Task<ResetInfoDto> GetResetInfoAsync(string rawToken, CancellationToken ct = default)
+    {
+        var user = (await ValidTokenAsync(rawToken, ct)).User!;
+        return new ResetInfoDto { RookHubLinked = user.RookHubUserId != null, RookHubUsername = user.RookHubUsername };
+    }
+
     /// <summary>
     /// Setzt das Passwort anhand eines gueltigen, nicht abgelaufenen, noch nicht verwendeten
     /// Tokens. Wirft <see cref="UnauthorizedAccessException"/>, wenn das Token ungueltig/abgelaufen
     /// /verbraucht ist oder der User nicht (mehr) aktiv ist.
     /// </summary>
-    public async Task ResetPasswordAsync(string rawToken, string newPassword, CancellationToken ct = default)
+    /// <param name="disconnectRookHub">Zugleich die Verbindung zu RookHub loesen, sonst fuehrt die Anmeldung dort weiter in
+    /// dieses Konto. Nur auf Wunsch: wer sich immer ueber RookHub anmeldet, bekaeme beim naechsten Mal ein neues, leeres Konto.</param>
+    public async Task ResetPasswordAsync(string rawToken, string newPassword, bool disconnectRookHub = false, CancellationToken ct = default)
     {
-        var hash = ComputeHash(rawToken);
+        var token = await ValidTokenAsync(rawToken, ct);
+        var user = token.User!;
         var now = DateTime.UtcNow;
-        var token = await _db.PasswordResetTokens
-            .Include(t => t.User)
-            .FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
-
-        if (token == null || token.UsedAt != null || token.ExpiresAt < now)
-            throw new UnauthorizedAccessException("Invalid or expired reset token.");
-
-        var user = token.User;
-        if (user == null || user.DeletedAt != null)
-            throw new UnauthorizedAccessException("Invalid or expired reset token.");
 
         // Neues Passwort + Stamp-Rotation → bestehende JWTs (alter sstamp-Claim) werden ungültig.
         AuthService.SetPassword(user, newPassword);
+        if (disconnectRookHub) user.DisconnectRookHub();
         token.UsedAt = now;
 
         // Alle weiteren offenen Tokens des Users ebenfalls entwerten.
@@ -184,7 +187,19 @@ public class PasswordResetService
         // und (b) das nach dem Reset frisch erloggte Token wuerde gegen den gecachten alten Stamp
         // abgelehnt (Review-Finding).
         AuthUserValidation.Invalidate(_cache, user.Id);
-        _logger.LogInformation("PasswordReset: password changed for user {UserId}", user.Id);
+        _logger.LogInformation("PasswordReset: password changed for user {UserId} (RookHub disconnected: {Disconnected})", user.Id, disconnectRookHub);
+    }
+
+    /// <summary>Der noch einloesbare Link samt seinem aktiven Konto.</summary>
+    private async Task<PasswordResetToken> ValidTokenAsync(string rawToken, CancellationToken ct)
+    {
+        var hash = ComputeHash(rawToken);
+        var token = await _db.PasswordResetTokens
+            .Include(t => t.User)
+            .FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
+        if (token is not { UsedAt: null, User.DeletedAt: null } || token.ExpiresAt < DateTime.UtcNow)
+            throw new UnauthorizedAccessException("Invalid or expired reset token.");
+        return token;
     }
 
     private string BuildResetLink(string rawToken)
@@ -200,12 +215,7 @@ public class PasswordResetService
     private static (string subject, string html, string text) BuildEmail(string username, string link, string? baseUrl)
     {
         var minutes = (int)TokenTtl.TotalMinutes;
-        // Marken-Header (public/media/email-header.png, design/07): nur mit absoluter Basis-URL —
-        // Mail-Clients laden Bilder ausschliesslich ueber absolute Adressen.
-        var header = string.IsNullOrEmpty(baseUrl)
-            ? string.Empty
-            : $"<img src=\"{baseUrl}/media/email-header.png\" alt=\"Real Chess Training\" width=\"600\" " +
-              "style=\"display:block;max-width:100%;height:auto;border-radius:8px;margin-bottom:12px\">";
+        var header = MailHeader(baseUrl);
         const string subject = "Real Chess Training — Passwort zurücksetzen";
         var text =
             $"Hallo {username},\n\n" +
@@ -225,6 +235,13 @@ public class PasswordResetService
             "<p>— Real Chess Training</p>";
         return (subject, html, text);
     }
+
+    /// <summary>Marken-Header (public/media/email-header.png, design/07): nur mit absoluter Basis-URL —
+    /// Mail-Clients laden Bilder ausschliesslich ueber absolute Adressen.</summary>
+    internal static string MailHeader(string? baseUrl) => string.IsNullOrEmpty(baseUrl)
+        ? string.Empty
+        : $"<img src=\"{baseUrl}/media/email-header.png\" alt=\"Real Chess Training\" width=\"600\" " +
+          "style=\"display:block;max-width:100%;height:auto;border-radius:8px;margin-bottom:12px\">";
 
     private static string GenerateRawToken()
     {

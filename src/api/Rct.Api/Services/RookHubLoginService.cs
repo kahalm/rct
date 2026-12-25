@@ -19,7 +19,7 @@ public sealed class RookHubLoginException(int status, string code, string messag
 /// </summary>
 public class RookHubLoginService(
     AppDbContext db, AuthService auth, RookHubClient client, RookHubAccessService access, IMemoryCache cache,
-    ILogger<RookHubLoginService> logger)
+    IEmailSender email, IConfiguration config, ILogger<RookHubLoginService> logger)
 {
     public bool Enabled => access.Enabled;
 
@@ -59,10 +59,11 @@ public class RookHubLoginService(
             throw new RookHubLoginException(400, "rejected", "RookHub did not accept this sign-in. Please try again.");
 
         AppUser user;
+        var newlyLinked = false;
         switch (flow.Mode)
         {
             case RookHubFlowMode.Link:
-                user = await LinkAsync(flow.UserId!.Value, identity.UserId);
+                (user, newlyLinked) = await LinkAsync(flow.UserId!.Value, identity.UserId);
                 break;
             case RookHubFlowMode.Confirm:
                 user = await ActiveUserAsync(flow.UserId!.Value);
@@ -76,10 +77,12 @@ public class RookHubLoginService(
         }
 
         user.RookHubConfirmedAt = DateTime.UtcNow;
+        user.RookHubUsername = DisplayName(identity.Username);
         await db.SaveChangesAsync(CancellationToken.None);
         access.Remember(identity.UserId);
         AuthUserValidation.Invalidate(cache, user.Id);
         logger.LogInformation("RookHub sign-in: {Mode} for user {UserId}", flow.Mode, user.Id);
+        if (newlyLinked) NotifyLinked(user);
         return flow.Mode == RookHubFlowMode.Link ? null : auth.IssueToken(user, RookHubSession.Start(identity.UserId));
     }
 
@@ -91,8 +94,7 @@ public class RookHubLoginService(
         if (user.RookHubUserId == null) return;
         if (!user.HasPassword)
             throw new RookHubLoginException(409, "noPassword", "Set a password first. Without one you could no longer sign in to this account.");
-        user.RookHubUserId = null;
-        user.RookHubConfirmedAt = null;
+        user.DisconnectRookHub();
         await db.SaveChangesAsync();
         AuthUserValidation.Invalidate(cache, userId);
         logger.LogInformation("RookHub sign-in: user {UserId} disconnected", userId);
@@ -102,10 +104,10 @@ public class RookHubLoginService(
         await db.AppUsers.FirstOrDefaultAsync(u => u.Id == userId && u.DeletedAt == null)
         ?? throw new RookHubLoginException(404, "notFound", "User not found.");
 
-    private async Task<AppUser> LinkAsync(int userId, int rookHubUserId)
+    private async Task<(AppUser User, bool New)> LinkAsync(int userId, int rookHubUserId)
     {
         var user = await ActiveUserAsync(userId);
-        if (user.RookHubUserId == rookHubUserId) return user;
+        if (user.RookHubUserId == rookHubUserId) return (user, false);
         if (user.RookHubUserId != null)
             throw new RookHubLoginException(409, "alreadyLinked", "This account is already connected to a RookHub account.");
         var other = await db.AppUsers.FirstOrDefaultAsync(u => u.RookHubUserId == rookHubUserId);
@@ -119,7 +121,43 @@ public class RookHubLoginService(
         {
             throw Taken(null);
         }
-        return user;
+        return (user, true);
+    }
+
+    /// <summary>Nur zum Anzeigen: ohne Steuerzeichen und höchstens so lang wie die Spalte.</summary>
+    private static string? DisplayName(string name)
+    {
+        var clean = string.Concat(name.Where(c => !char.IsControl(c))).Trim();
+        if (clean.Length > AppUser.MaxRookHubUsername) clean = clean[..AppUser.MaxRookHubUsername];
+        return clean.Length > 0 ? clean : null;
+    }
+
+    /// <summary>Dem Besitzer melden, dass es jetzt einen weiteren Weg in sein Konto gibt. Läuft nebenher: ein langsamer oder
+    /// gestörter Mailserver hält das Verbinden nicht auf. Ohne Mailversand oder eigene Adresse geschieht nichts.</summary>
+    private void NotifyLinked(AppUser user)
+    {
+        if (!email.IsEnabled || user.RealEmail is not { } to) return;
+        var (id, mail) = (user.Id, BuildLinkedMail(user.Username, user.RookHubUsername, config["App:BaseUrl"]?.TrimEnd('/')));
+        _ = Task.Run(async () =>
+        {
+            try { await email.SendAsync(to, mail.Subject, mail.Html, mail.Text); }
+            catch (Exception ex) { logger.LogError(ex, "RookHub sign-in: mail about the new connection failed for user {UserId}", id); }
+        });
+    }
+
+    private static (string Subject, string Html, string Text) BuildLinkedMail(string username, string? rookHubUsername, string? baseUrl)
+    {
+        static string E(string s) => System.Net.WebUtility.HtmlEncode(s);
+        var account = rookHubUsername == null ? "a RookHub account" : $"the RookHub account \"{rookHubUsername}\"";
+        var what = $"your Real Chess Training account was just connected to {account}. You can now sign in here with it.";
+        const string ok = "If this was you, there is nothing to do.";
+        const string notYou = "If this was not you, set a new password and tick \"Disconnect this RookHub account\" there";
+        var link = string.IsNullOrEmpty(baseUrl) ? null : $"{baseUrl}/forgot-password";
+        var text = $"Hello {username},\n\n{what}\n\n{ok}\n{notYou}{(link == null ? "." : $":\n{link}")}\n\n— Real Chess Training";
+        var html = PasswordResetService.MailHeader(baseUrl) +
+            $"<p>Hello {E(username)},</p><p>{E(what)}</p><p>{ok}<br>{E(notYou)}{(link == null ? "." : $": <a href=\"{E(link)}\">{E(link)}</a>")}</p>" +
+            "<p>— Real Chess Training</p>";
+        return ("Real Chess Training — RookHub account connected", html, text);
     }
 
     private static RookHubLoginException Taken(string? username) => new(409, "taken",

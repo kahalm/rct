@@ -68,6 +68,10 @@ Breakdown-Video: https://www.youtube.com/watch?v=EgDwm7AOLTg (`CalculationServic
 - Über RookHub entstandene Konten haben `PasswordHash = ""` und die Adresse `rookhub-<id>@rct.invalid`: Passwörter nur über
   `AuthService.VerifyPassword`/`HasProof` prüfen, Adressen nur über `AppUser.RealEmail` zeigen oder anschreiben. Passwort
   setzen, E-Mail setzen und Konto löschen verlangen dort eine höchstens 10 min alte RookHub-Anmeldung.
+- `AppUser.RookHubUsername` ist nur Anzeige (Stand der letzten Anmeldung/Verbindung, null = noch unbekannt). Lösen immer über
+  `AppUser.DisconnectRookHub()`; im Profil nur mit eigenem Passwort. Ein neues Passwort löst die Verbindung nicht von selbst: die
+  Reset-Seite fragt danach (`POST /api/auth/reset-password/info`, nur mit gültigem Link), nie vorausgewählt, weil die nächste
+  RookHub-Anmeldung sonst ein zweites Konto anlegt; bleibt die Auskunft aus, verweist sie aufs Profil. Neues Verbinden meldet eine Mail an die Adresse des Kontos (nebenher, darf scheitern).
 
 ## Konten und Passwörter
 

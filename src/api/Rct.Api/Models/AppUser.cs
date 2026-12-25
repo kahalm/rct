@@ -31,6 +31,21 @@ public class AppUser
     /// <summary>Verbundenes RookHub-Konto (dessen Id) — die EINZIGE Zuordnung, nie über Name oder E-Mail.</summary>
     public int? RookHubUserId { get; set; }
 
+    /// <summary>Name dieses RookHub-Kontos bei der letzten Anmeldung oder Verbindung, NUR zum Anzeigen. Null, wenn er noch
+    /// nicht bekannt ist (Verbindungen aus der Zeit davor).</summary>
+    [MaxLength(MaxRookHubUsername)]
+    public string? RookHubUsername { get; set; }
+
+    public const int MaxRookHubUsername = 100;
+
+    /// <summary>Verbindung lösen: alles, was an ihr hängt, geht gemeinsam.</summary>
+    public void DisconnectRookHub()
+    {
+        RookHubUserId = null;
+        RookHubUsername = null;
+        RookHubConfirmedAt = null;
+    }
+
     /// <summary>Wann RookHub das Recht auf RCT zuletzt bestätigt hat (UTC); null nach einem Nein. Trägt den Zugang
     /// begrenzt weiter, wenn RookHub nicht erreichbar ist (<c>RookHubAccessService</c>).</summary>
     public DateTime? RookHubConfirmedAt { get; set; }

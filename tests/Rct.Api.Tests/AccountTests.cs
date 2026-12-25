@@ -116,7 +116,7 @@ public class AccountTests(TestDb db) : IClassFixture<TestDb>
     [Fact]
     public async Task DeletingAnAccount_ThatFails_KeepsTheAnalyses()
     {
-        var me = await db.AddAccountAsync();
+        var me = await db.AddAccountAsync(u => (u.RookHubUserId, u.RookHubUsername) = (7001, "Magnus"));
         await db.AddTreeAsync(me.Id, db.BookId, db.Positions[0]);
         await using var sp = db.Services();
         await using (var ctx = db.Open(new FailingSave()))
@@ -130,6 +130,7 @@ public class AccountTests(TestDb db) : IClassFixture<TestDb>
         var gone = await db.AccountAsync(me.Id);
         Assert.NotNull(gone.DeletedAt);
         Assert.Equal((null, $"deleted_user_{me.Id}"), (gone.RealEmail, gone.Username));
+        Assert.Equal((null, null), (gone.RookHubUserId, gone.RookHubUsername));
     }
 
     [Fact]
@@ -156,6 +157,7 @@ public class PasswordEndpointLimitTests
     {
         Assert.Equal("auth", Policy(typeof(AuthController), nameof(AuthController.Login)));
         Assert.Equal("auth", Policy(typeof(AuthController), nameof(AuthController.ChangePassword)));
+        Assert.Equal("auth", Policy(typeof(AuthController), nameof(AuthController.ResetInfo)));
         Assert.Equal("auth", Policy(typeof(RookHubAuthController), nameof(RookHubAuthController.StartLink)));
         // Sonst verbrauchten Änderungen am Profil die Versuche der Anmeldung (und umgekehrt).
         foreach (var action in new[] { nameof(ProfileController.Update), nameof(ProfileController.DeleteAccount) })

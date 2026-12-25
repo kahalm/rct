@@ -63,6 +63,10 @@ namespace Rct.Api.Migrations
                     b.Property<int?>("RookHubUserId")
                         .HasColumnType("int");
 
+                    b.Property<string>("RookHubUsername")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
                     b.Property<string>("SecurityStamp")
                         .HasMaxLength(64)
                         .HasColumnType("varchar(64)");

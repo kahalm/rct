@@ -109,7 +109,10 @@
       "submit": "Set new password",
       "submitting": "Saving...",
       "success": "Password changed — you can sign in now.",
-      "invalid": "This reset link is invalid or has expired. Please request a new one."
+      "invalid": "This reset link is invalid or has expired. Please request a new one.",
+      "disconnectRookHub": "Disconnect this RookHub account",
+      "rookHubUnknown": "We could not check whether a RookHub account is connected here. After signing in, you can see that in your profile and disconnect it there.",
+      "disconnectRookHubHint": "Tick this if the connection is not yours: otherwise that person can still sign in here. If you sign in with RookHub yourself, leave it unticked. After disconnecting, signing in with RookHub would open a new, empty account, and course access that comes from RookHub would end."
     }
   },
   "profile": {
@@ -140,11 +143,14 @@
       "connectHint": "Connect your RookHub account to sign in here with it. Your progress stays in this account.",
       "timeHint": "Your calculation time here also counts as training time in RookHub. Only the seconds per day are sent, together with your RookHub account number. No positions, moves or ratings.",
       "connect": "Connect RookHub account",
-      "linked": "Connected. You can sign in with RookHub.",
-      "linkedOnly": "Connected. You sign in with RookHub. To disconnect, set a password first.",
+      "linkedTo": "Connected to the RookHub account “{{name}}”.",
+      "linkedUnknown": "Connected to a RookHub account.",
+      "nameLater": "Its name appears here after the next sign-in with RookHub.",
+      "linked": "You can sign in with RookHub.",
+      "linkedOnly": "You sign in with RookHub. To disconnect, set a password first.",
       "disconnect": "Disconnect",
-      "disconnectConfirm": "Disconnect your RookHub account? Course access that comes from RookHub ends, and no more training time is sent to RookHub.",
-      "disconnectConfirmSession": "Disconnect your RookHub account? Course access that comes from RookHub ends, no more training time is sent to RookHub, and you sign in again with your username and password.",
+      "disconnectConfirm": "Disconnect your RookHub account? Course access that comes from RookHub ends, and no more training time is sent to RookHub. Signing in with RookHub later opens a new, empty account; your progress stays in this one.",
+      "disconnectConfirmSession": "Disconnect your RookHub account? Course access that comes from RookHub ends, no more training time is sent to RookHub, and you sign in again with your username and password. Signing in with RookHub later opens a new, empty account; your progress stays in this one.",
       "disconnected": "RookHub account disconnected.",
       "confirmHint": "This account has no password. To change the email address, set a password or delete the account, confirm with RookHub first.",
       "confirm": "Confirm with RookHub"

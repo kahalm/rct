@@ -98,4 +98,21 @@ public class ResetPasswordDto
 
     [Required, MinLength(PasswordPolicyAttribute.MinimumLength), MaxLength(1024), PasswordPolicy]
     public string NewPassword { get; set; } = string.Empty;
+
+    /// <summary>Zugleich die Verbindung zum RookHub-Konto lösen.</summary>
+    public bool DisconnectRookHub { get; set; }
+}
+
+public class ResetLinkDto
+{
+    [Required, MaxLength(200)]
+    public string Token { get; set; } = string.Empty;
+}
+
+/// <summary>Was die Seite „neues Passwort setzen" über das Konto zeigt — nur gegen einen gültigen Link.</summary>
+public class ResetInfoDto
+{
+    public bool RookHubLinked { get; set; }
+    /// <summary>Null, solange der Name nicht bekannt ist.</summary>
+    public string? RookHubUsername { get; set; }
 }

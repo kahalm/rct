@@ -11,6 +11,8 @@ public class ProfileDto
     /// <summary>False bei Konten, die nur über RookHub entstanden sind.</summary>
     public bool HasPassword { get; set; }
     public bool RookHubLinked { get; set; }
+    /// <summary>Name des verbundenen RookHub-Kontos; null, solange er nicht bekannt ist.</summary>
+    public string? RookHubUsername { get; set; }
     /// <summary>Diese Sitzung stammt aus „Sign in with RookHub".</summary>
     public bool ViaRookHub { get; set; }
     /// <summary>Die RookHub-Anmeldung ist frisch genug für heikle Änderungen ohne Passwort.</summary>
