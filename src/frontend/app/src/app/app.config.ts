@@ -1,6 +1,6 @@
 import { ApplicationConfig, ErrorHandler, provideZoneChangeDetection, LOCALE_ID, isDevMode } from '@angular/core';
 import { provideRouter } from '@angular/router';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withFetch, withInterceptors } from '@angular/common/http';
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { provideServiceWorker } from '@angular/service-worker';
 import { provideTranslateService } from '@ngx-translate/core';
@@ -21,7 +21,8 @@ export const appConfig: ApplicationConfig = {
     { provide: ErrorHandler, useClass: ChunkReloadErrorHandler },
     { provide: LOCALE_ID, useFactory: resolveStartupLocale },
     provideRouter(routes),
-    provideHttpClient(withInterceptors([authInterceptor])),
+    // fetch statt XHR: nur damit geht `keepalive` (Speichern beim Verlassen der Seite, siehe calculation.service.ts).
+    provideHttpClient(withFetch(), withInterceptors([authInterceptor])),
     provideAnimationsAsync(),
     // i18n (ngx-translate): JSON aus public/i18n/*.json, Fallback Englisch.
     provideTranslateService({

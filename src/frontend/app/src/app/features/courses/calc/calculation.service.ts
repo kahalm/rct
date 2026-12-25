@@ -85,6 +85,10 @@ export interface CalcPosition {
   comment: string | null;
   treeJson: string | null;
   treeUpdatedAt: string | null;
+  /** Letzter Schreibvorgang am Baum, auch nach dem Verwerfen; null = keiner bekannt (siehe calc-leave.ts). */
+  treeWriteId?: string | null;
+  /** Dasselbe für Festlegung und Bewertung. */
+  reviewWriteId?: string | null;
   /** Festlegung/Zeit/Stufe — die Sprungliste führt dieselben Werte; hier nur, falls der
    *  Server sie an der Einzelstellung mitliefert (dann gewinnen sie beim Laden). */
   chosenSan?: string | null;
@@ -106,6 +110,8 @@ export interface CalcReviewSaved {
   chosenUci: string | null;
   secondsSpent: number;
   grade: CalcGrade | null;
+  /** Letzter Schreibvorgang an Festlegung/Bewertung. */
+  reviewWriteId?: string | null;
 }
 
 /**
@@ -143,6 +149,29 @@ export interface ChapterVideo {
   expiresAt: string | null;
 }
 
+/** Wie eine Speicherung hinausgeht. */
+export interface CalcSendOptions {
+  /** Die Seite wird gerade verlassen: die Anfrage muss das Entladen überleben. */
+  leaving?: boolean;
+  /** Kennung dieses Schreibvorgangs (Baum bzw. Festlegung/Bewertung). */
+  writeId?: string;
+}
+
+/** Wie eine Bewertung/Zeit hinausgeht. */
+export interface CalcReviewSendOptions extends CalcSendOptions {
+  /** Nachgereichte Gerätekopie: Festlegung/Bewertung nur setzen, wenn der Server noch auf einem dieser Schreibvorgänge steht. */
+  known?: (string | null)[];
+}
+
+/**
+ * `keepalive` lässt die Anfrage das Entladen der Seite überleben (sonst bricht der Browser sie ab). Sie läuft weiter über den
+ * HttpClient (fetch) und damit durch den Interceptor mit dem Token. `ngsw-bypass`: der Service Worker soll eine Anfrage nicht
+ * weiterreichen müssen, deren Seite schon weg ist.
+ */
+function sendOptions(options?: CalcSendOptions): { keepalive?: boolean; headers?: Record<string, string> } {
+  return options?.leaving ? { keepalive: true, headers: { 'ngsw-bypass': 'true' } } : {};
+}
+
 /**
  * Was der Kalkulations-Modus vom Speicher braucht — mehr nicht. Es gibt zwei Umsetzungen:
  * {@link CalculationService} (angemeldet, Server) und `LocalCalculationBackend` (anonym,
@@ -152,9 +181,9 @@ export interface ChapterVideo {
 export interface CalcBackend {
   getBook(bookId: number): Observable<CalcBook>;
   getPosition(bookPuzzleId: number): Observable<CalcPosition>;
-  saveTree(bookPuzzleId: number, treeJson: string): Observable<CalcTreeSaved>;
-  deleteTree(bookPuzzleId: number): Observable<void>;
-  saveReview(bookPuzzleId: number, patch: CalcReviewPatch): Observable<CalcReviewSaved>;
+  saveTree(bookPuzzleId: number, treeJson: string, options?: CalcSendOptions): Observable<CalcTreeSaved>;
+  deleteTree(bookPuzzleId: number, options?: CalcSendOptions): Observable<void>;
+  saveReview(bookPuzzleId: number, patch: CalcReviewPatch, options?: CalcReviewSendOptions): Observable<CalcReviewSaved>;
 }
 
 /** HTTP-Zugang zum Kalkulations-Modus (`/api/calculations`). */
@@ -187,12 +216,13 @@ export class CalculationService implements CalcBackend {
     return this.http.get<ChapterVideo>(`/api/calculations/positions/${bookPuzzleId}/video`);
   }
 
-  saveTree(bookPuzzleId: number, treeJson: string): Observable<CalcTreeSaved> {
-    return this.http.put<CalcTreeSaved>(`/api/calculations/positions/${bookPuzzleId}`, { treeJson });
+  saveTree(bookPuzzleId: number, treeJson: string, options?: CalcSendOptions): Observable<CalcTreeSaved> {
+    return this.http.put<CalcTreeSaved>(`/api/calculations/positions/${bookPuzzleId}`, { treeJson, treeWriteId: options?.writeId }, sendOptions(options));
   }
 
-  deleteTree(bookPuzzleId: number): Observable<void> {
-    return this.http.delete<void>(`/api/calculations/positions/${bookPuzzleId}`);
+  deleteTree(bookPuzzleId: number, options?: CalcSendOptions): Observable<void> {
+    return this.http.delete<void>(`/api/calculations/positions/${bookPuzzleId}`,
+      { ...sendOptions(options), ...(options?.writeId ? { params: { treeWriteId: options.writeId } } : {}) });
   }
 
   /**
@@ -201,8 +231,8 @@ export class CalculationService implements CalcBackend {
    * Spalten (auswertbar) und ändern sich unabhängig von ihm. Gesendet werden nur die geänderten
    * Felder; `secondsDelta` wird serverseitig AUFADDIERT.
    */
-  saveReview(bookPuzzleId: number, patch: CalcReviewPatch): Observable<CalcReviewSaved> {
+  saveReview(bookPuzzleId: number, patch: CalcReviewPatch, options?: CalcReviewSendOptions): Observable<CalcReviewSaved> {
     return this.http.patch<CalcReviewSaved>(`/api/calculations/positions/${bookPuzzleId}`,
-      toReviewBody(patch));
+      { ...toReviewBody(patch), reviewWriteId: options?.writeId, knownReviewWriteIds: options?.known }, sendOptions(options));
   }
 }

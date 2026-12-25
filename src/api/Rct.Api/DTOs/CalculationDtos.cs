@@ -117,6 +117,10 @@ public class CalcPositionDto
     /// <summary>Eigener Analysebaum als JSON; <c>null</c> = noch keiner gespeichert.</summary>
     public string? TreeJson { get; set; }
     public DateTime? TreeUpdatedAt { get; set; }
+    /// <summary>Kennung des letzten Schreibvorgangs am Baum, auch nach dem Verwerfen; <c>null</c> = keiner bekannt.</summary>
+    public string? TreeWriteId { get; set; }
+    /// <summary>Kennung des letzten Schreibvorgangs an Festlegung/Bewertung; <c>null</c> = keiner bekannt.</summary>
+    public string? ReviewWriteId { get; set; }
 
     /// <summary>Zug, auf den sich der Nutzer festgelegt hat (SAN); <c>null</c> = keine Festlegung.</summary>
     public string? ChosenSan { get; set; }
@@ -169,6 +173,9 @@ public interface ICalcMetaInput
     /// <summary><c>true</c> = Festlegung löschen, ohne den aktuellen Zug kennen zu müssen.
     /// Schlägt <see cref="ChosenSan"/>.</summary>
     bool ClearChoice { get; }
+    /// <summary>Kennung dieses Schreibvorgangs an Festlegung/Bewertung (<c>CalculationTree.ReviewWriteId</c>); fehlt sie,
+    /// vergibt der Server eine.</summary>
+    string? ReviewWriteId { get; }
 }
 
 /// <summary>Eingabe: den eigenen Analysebaum zu einer Stellung speichern (Upsert). Die drei
@@ -179,6 +186,8 @@ public class SaveCalcTreeDto : ICalcMetaInput
     /// <summary>Serialisierter Baum. Muss gültiges JSON sein und darf
     /// <c>CalculationService.MaxTreeJsonLength</c> nicht überschreiten.</summary>
     public string TreeJson { get; set; } = string.Empty;
+    /// <summary>Kennung dieses Schreibvorgangs (siehe <c>CalculationTree.TreeWriteId</c>); fehlt sie, vergibt der Server eine.</summary>
+    public string? TreeWriteId { get; set; }
 
     public int? AddSeconds { get; set; }
     public string? SecondsToken { get; set; }
@@ -187,6 +196,7 @@ public class SaveCalcTreeDto : ICalcMetaInput
     public string? ChosenSan { get; set; }
     public string? ChosenUci { get; set; }
     public bool ClearChoice { get; set; }
+    public string? ReviewWriteId { get; set; }
 }
 
 /// <summary>Eingabe: nur die drei Trainings-Werte einer Stellung ändern, OHNE den Baum erneut zu
@@ -200,6 +210,14 @@ public class PatchCalcMetaDto : ICalcMetaInput
     public string? ChosenSan { get; set; }
     public string? ChosenUci { get; set; }
     public bool ClearChoice { get; set; }
+    public string? ReviewWriteId { get; set; }
+
+    /// <summary>
+    /// Nachgereichte Kopie eines Geräts: Festlegung/Bewertung nur übernehmen, wenn der Server noch auf einem dieser Stände
+    /// steht (<c>CalculationTree.ReviewWriteId</c>, <c>null</c> = nie geschrieben) — sonst kam die Kopie schon an oder es wurde
+    /// seither anderswo geändert. Die Zeit zählt immer (ihre Marke schützt sie). Weggelassen = normale Änderung.
+    /// </summary>
+    public List<string?>? KnownReviewWriteIds { get; set; }
 }
 
 /// <summary>Antwort nach dem Speichern eines Baums bzw. dem Ändern der Trainings-Werte: der
@@ -208,6 +226,8 @@ public class CalcPositionStateDto
 {
     public int BookPuzzleId { get; set; }
     public DateTime UpdatedAt { get; set; }
+    /// <summary>Kennung des letzten Schreibvorgangs an Festlegung/Bewertung; <c>null</c> = keiner bekannt.</summary>
+    public string? ReviewWriteId { get; set; }
     /// <summary>Es liegt ein nicht-leerer Analysebaum vor.</summary>
     public bool HasTree { get; set; }
     public string? ChosenSan { get; set; }

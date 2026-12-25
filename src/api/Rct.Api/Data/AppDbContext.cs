@@ -16,6 +16,14 @@ public class AppDbContext : DbContext
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     public DbSet<ChapterRelease> ChapterReleases => Set<ChapterRelease>();
 
+    /// <summary>Jede Zeitspalte liest sich als UTC zurück (siehe <see cref="UtcDateTimeConverter"/>) — nur so trägt sie in der
+    /// API ein „Z" und wird im Browser zur richtigen Ortszeit.</summary>
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+        configurationBuilder.Properties<DateTime?>().HaveConversion<UtcDateTimeConverter>();
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -77,6 +85,9 @@ public class AppDbContext : DbContext
             e.Property(ct => ct.SecondsSpent).HasDefaultValue(0);
             e.Property(ct => ct.SecondsToken).HasMaxLength(64);
             e.Property(ct => ct.SecondsTokenApplied).HasDefaultValue(0);
+            e.Property(ct => ct.SecondsTokenLog).HasColumnType("TEXT");
+            e.Property(ct => ct.TreeWriteId).HasMaxLength(64);
+            e.Property(ct => ct.ReviewWriteId).HasMaxLength(64);
             e.HasIndex(ct => new { ct.UserId, ct.BookPuzzleId }).IsUnique();
             e.HasIndex(ct => new { ct.UserId, ct.BookId });
         });

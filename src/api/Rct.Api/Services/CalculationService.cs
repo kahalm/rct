@@ -42,6 +42,15 @@ public class CalculationService
     /// Der Inhalt ist für den Server opak — nur die Länge wird geprüft.</summary>
     public const int MaxSecondsTokenLength = 64;
 
+    /// <summary>So viele frühere Zeit-Marken bleiben je Stellung bekannt (<see cref="CalculationTree.SecondsTokenLog"/>).</summary>
+    internal const int MaxSecondsTokenLog = 50;
+
+    /// <summary>Länge der Kennung eines Schreibvorgangs (<see cref="CalculationTree.TreeWriteId"/>, <see cref="CalculationTree.ReviewWriteId"/>).</summary>
+    public const int MaxWriteIdLength = 64;
+
+    /// <summary>Höchstzahl der Stände, die eine nachgereichte Gerätekopie nennen darf (<see cref="PatchCalcMetaDto.KnownReviewWriteIds"/>).</summary>
+    public const int MaxKnownWriteIds = 50;
+
     /// <summary>Review-Video der kapitel-losen Trial-Stellungen. Die Adresse geht nur an Admins,
     /// alle anderen bekommen die lokale Datei (siehe <see cref="VideoService"/>).</summary>
     public const string TrialVideoUrl = "https://www.youtube.com/watch?v=EgDwm7AOLTg";
@@ -303,6 +312,8 @@ public class CalculationService
             // Leeres TreeJson = Zeile existiert nur wegen Zeit/Festlegung/Bewertung ⇒ „kein Baum".
             TreeJson = string.IsNullOrEmpty(tree?.TreeJson) ? null : tree!.TreeJson,
             TreeUpdatedAt = string.IsNullOrEmpty(tree?.TreeJson) ? null : tree!.UpdatedAt,
+            TreeWriteId = tree?.TreeWriteId,
+            ReviewWriteId = tree?.ReviewWriteId,
             ChosenSan = tree?.ChosenSan,
             ChosenUci = tree?.ChosenUci,
             SecondsSpent = tree?.SecondsSpent ?? 0,
@@ -360,12 +371,14 @@ public class CalculationService
         try { using var _ = JsonDocument.Parse(json); }
         catch (JsonException) { throw new ArgumentException("Tree is not valid JSON."); }
         ValidateMeta(dto);
+        var writeId = WriteId(dto.TreeWriteId);
 
         var bookId = await EnsurePositionAccessAsync(userId, bookPuzzleId, isAdmin, ct);
         return await InUserTransactionAsync(userId, async () =>
         {
             var (tree, _) = await UpsertAsync(userId, bookId, bookPuzzleId, ct);
             tree.TreeJson = json;
+            tree.TreeWriteId = writeId;
             tree.UpdatedAt = DateTime.UtcNow;
             await ApplyAndBookAsync(tree, dto, ct);
             await _db.SaveChangesAsync(ct);
@@ -384,13 +397,15 @@ public class CalculationService
         bool isAdmin, CancellationToken ct = default)
     {
         ValidateMeta(dto);
+        if (dto.KnownReviewWriteIds is { Count: > MaxKnownWriteIds })
+            throw new ArgumentException($"Too many known write ids (max {MaxKnownWriteIds}).");
         // Ohne bestehende Zeile wird nur dann eine angelegt, wenn der Aufruf wirklich etwas ändert
         // (ein leerer PATCH soll keine Karteileichen erzeugen).
         var bookId = await EnsurePositionAccessAsync(userId, bookPuzzleId, isAdmin, ct);
         return await InUserTransactionAsync(userId, async () =>
         {
             var (tree, existed) = await UpsertAsync(userId, bookId, bookPuzzleId, ct);
-            var changed = await ApplyAndBookAsync(tree, dto, ct);
+            var changed = await ApplyAndBookAsync(tree, dto, ct, reviewToo: IsNextReviewWrite(tree, dto));
             if (!existed && !changed)
             {
                 _db.CalculationTrees.Remove(tree);       // frisch angelegt, aber nichts drin: verwerfen
@@ -422,10 +437,10 @@ public class CalculationService
 
     /// <summary>Wendet die Trainings-Werte an und bucht die dabei WIRKLICH neu angerechneten Sekunden auf den heutigen UTC-Tag
     /// (<see cref="TrainingDay"/>) — UTC, weil RookHub seine Trainingstage so schneidet.</summary>
-    private async Task<bool> ApplyAndBookAsync(CalculationTree tree, ICalcMetaInput dto, CancellationToken ct)
+    private async Task<bool> ApplyAndBookAsync(CalculationTree tree, ICalcMetaInput dto, CancellationToken ct, bool reviewToo = true)
     {
         var before = tree.SecondsSpent;
-        var changed = ApplyMeta(tree, dto);
+        var changed = ApplyMeta(tree, dto, reviewToo);
         var added = tree.SecondsSpent - before;
         if (added <= 0) return changed;
 
@@ -489,7 +504,21 @@ public class CalculationService
             throw new ArgumentException($"Chosen move (UCI) too long (max {MaxChosenUciLength} characters).");
         if (dto.SecondsToken is { Length: > MaxSecondsTokenLength })
             throw new ArgumentException($"Seconds token too long (max {MaxSecondsTokenLength} characters).");
+        WriteId(dto.ReviewWriteId);
     }
+
+    /// <summary>Kennung eines Schreibvorgangs: die des Clients, sonst eine neue.</summary>
+    private static string WriteId(string? fromClient)
+    {
+        if (fromClient is { Length: > MaxWriteIdLength })
+            throw new ArgumentException($"Write id too long (max {MaxWriteIdLength} characters).");
+        return string.IsNullOrWhiteSpace(fromClient) ? Guid.NewGuid().ToString("N") : fromClient;
+    }
+
+    /// <summary>Darf dieser Patch Festlegung/Bewertung setzen? Eine nachgereichte Gerätekopie nur, solange die Zeile auf einem
+    /// Stand VOR ihr steht (<see cref="PatchCalcMetaDto.KnownReviewWriteIds"/>).</summary>
+    internal static bool IsNextReviewWrite(CalculationTree tree, PatchCalcMetaDto dto) =>
+        dto.KnownReviewWriteIds is not { } known || known.Contains(tree.ReviewWriteId);
 
     /// <summary>
     /// Überträgt die drei Trainings-Werte auf die Zeile. Weggelassene Felder bleiben unverändert.
@@ -507,9 +536,10 @@ public class CalculationService
     /// </list>
     /// </summary>
     /// <returns><c>true</c>, wenn sich tatsächlich etwas geändert hat.</returns>
-    private static bool ApplyMeta(CalculationTree tree, ICalcMetaInput dto)
+    internal static bool ApplyMeta(CalculationTree tree, ICalcMetaInput dto, bool reviewToo = true)
     {
         var changed = ApplySeconds(tree, dto);
+        if (!reviewToo) return changed;
 
         if (dto.ClearGrade)
         {
@@ -550,6 +580,12 @@ public class CalculationService
             }
         }
 
+        // Auch ohne sichtbare Änderung merken: wer den Stand bestätigt hat, ist der letzte Schreiber.
+        if (dto.ClearGrade || dto.Grade != null || dto.ClearChoice || !string.IsNullOrWhiteSpace(dto.ChosenSan))
+        {
+            tree.ReviewWriteId = WriteId(dto.ReviewWriteId);
+            changed = true;
+        }
         return changed;
     }
 
@@ -561,7 +597,7 @@ public class CalculationService
     /// ohne Marke würde die Zeit ein zweites Mal addiert und wäre still und dauerhaft zu groß.</para>
     /// <para><b>Wie:</b> Der Client vergibt je gemessenem Delta eine eindeutige Marke und schickt sie
     /// mit; die Zeile merkt sich die zuletzt verbuchte Marke samt der darunter angerechneten
-    /// Sekunden. Kommt dieselbe Marke wieder, zählt nur, was darunter noch nicht angerechnet war
+    /// Sekunden und davor die letzten <see cref="MaxSecondsTokenLog"/> weiteren. Kommt dieselbe Marke wieder, zählt nur, was darunter noch nicht angerechnet war
     /// (identischer Retry ⇒ 0; ein beim Wiedereinreihen um neue Messungen GEWACHSENER Patch behält
     /// seine Marke ⇒ es zählt die Differenz). Marke fehlt = Alt-Verhalten, wird addiert.</para>
     /// </summary>
@@ -572,9 +608,10 @@ public class CalculationService
 
         var token = string.IsNullOrWhiteSpace(dto.SecondsToken) ? null : dto.SecondsToken.Trim();
         var requested = Math.Max(0, add);
-        var already = token != null && string.Equals(tree.SecondsToken, token, StringComparison.Ordinal)
-            ? tree.SecondsTokenApplied
-            : 0;
+        var isLast = token != null && string.Equals(tree.SecondsToken, token, StringComparison.Ordinal);
+        var log = token == null || isLast ? [] : ReadTokenLog(tree);
+        var logged = token == null ? -1 : log.FindIndex(e => string.Equals(e.Token, token, StringComparison.Ordinal));
+        var already = isLast ? tree.SecondsTokenApplied : logged >= 0 ? log[logged].Applied : 0;
         var delta = Math.Clamp(requested - already, 0, MaxSecondsPerFlush);
 
         var changed = false;
@@ -593,21 +630,35 @@ public class CalculationService
         // unterschlagen, weil der nächste Retry `already == requested` sähe. Im Normalfall
         // (requested ≤ cap) ist already + delta == requested — unverändert.
         var applied = already + delta;
-        if (token != null && requested > 0 &&
-            (!string.Equals(tree.SecondsToken, token, StringComparison.Ordinal) ||
-             tree.SecondsTokenApplied != applied))
+        if (token == null || requested == 0 || ((isLast || logged >= 0) && already == applied)) return changed;
+        if (logged >= 0)
         {
-            tree.SecondsToken = token;
-            tree.SecondsTokenApplied = applied;
-            changed = true;
+            log[logged] = new(token, applied);     // ältere Marke, inzwischen gewachsen: sie bleibt an ihrem Platz
+            tree.SecondsTokenLog = JsonSerializer.Serialize(log);
+            return true;
         }
-        return changed;
+        if (!isLast && tree.SecondsToken is { } previous)
+        {
+            log.Add(new(previous, tree.SecondsTokenApplied));
+            if (log.Count > MaxSecondsTokenLog) log.RemoveRange(0, log.Count - MaxSecondsTokenLog);
+            tree.SecondsTokenLog = JsonSerializer.Serialize(log);
+        }
+        tree.SecondsToken = token;
+        tree.SecondsTokenApplied = applied;
+        return true;
     }
+
+    /// <summary>Eine frühere Zeit-Marke und was unter ihr verbucht ist (<see cref="CalculationTree.SecondsTokenLog"/>).</summary>
+    internal sealed record SecondsTokenEntry(string Token, int Applied);
+
+    private static List<SecondsTokenEntry> ReadTokenLog(CalculationTree tree) =>
+        string.IsNullOrEmpty(tree.SecondsTokenLog) ? [] : JsonSerializer.Deserialize<List<SecondsTokenEntry>>(tree.SecondsTokenLog) ?? [];
 
     private static CalcPositionStateDto State(CalculationTree tree) => new()
     {
         BookPuzzleId = tree.BookPuzzleId,
         UpdatedAt = tree.UpdatedAt,
+        ReviewWriteId = tree.ReviewWriteId,
         HasTree = !string.IsNullOrEmpty(tree.TreeJson),
         ChosenSan = tree.ChosenSan,
         ChosenUci = tree.ChosenUci,
@@ -707,7 +758,9 @@ public class CalculationService
                 Round = bp.Round,
                 Fen = bp.Fen,
                 Comment = bp.Comment,
-                Trees = _db.CalculationTrees.Count(t => t.BookPuzzleId == bp.Id),
+                // Eine Zeile, deren Baum verworfen wurde und die sonst nichts trägt, ist keine Analyse.
+                Trees = _db.CalculationTrees.Count(t => t.BookPuzzleId == bp.Id
+                    && (t.TreeJson != "" || t.SecondsSpent > 0 || t.Grade != null || t.ChosenSan != null)),
             })
             .ToListAsync(ct);
         if (rows.Count == 0) throw new KeyNotFoundException("Chapter not found.");
@@ -842,28 +895,30 @@ public class CalculationService
 
     /// <summary>
     /// Löscht den eigenen Baum zu einer Stellung. Idempotent (kein Baum → einfach nichts).
-    /// <para>Trägt die Zeile noch Rechenzeit, Festlegung oder Bewertung, bleibt sie mit LEEREM Baum
-    /// stehen: „Baum verwerfen" heißt Analyse neu anfangen, nicht die schon investierte Zeit und
-    /// die eigene Bewertung stillschweigend wegwerfen.</para>
+    /// <para>Die Zeile bleibt mit LEEREM Baum stehen: „Baum verwerfen" heißt Analyse neu anfangen, nicht die schon
+    /// investierte Zeit und die eigene Bewertung stillschweigend wegwerfen. Und an ihrer <c>TreeWriteId</c> erkennt ein
+    /// anderes Gerät mit einer älteren Kopie, dass der Server weiter ist.</para>
     /// </summary>
-    public async Task DeleteTreeAsync(int userId, int bookPuzzleId, bool isAdmin, CancellationToken ct = default)
+    /// <exception cref="ArgumentException">Kennung zu lang (→ 400).</exception>
+    public async Task DeleteTreeAsync(int userId, int bookPuzzleId, bool isAdmin, CancellationToken ct = default,
+        string? treeWriteId = null)
     {
-        var tree = await _db.CalculationTrees
-            .FirstOrDefaultAsync(t => t.UserId == userId && t.BookPuzzleId == bookPuzzleId, ct);
-        if (tree == null) return;
-        await EnsureBookAccessAsync(tree.BookId, ct);
+        var writeId = WriteId(treeWriteId);
+        var bookId = await _db.CalculationTrees.Where(t => t.UserId == userId && t.BookPuzzleId == bookPuzzleId)
+            .Select(t => (int?)t.BookId).FirstOrDefaultAsync(ct);
+        if (bookId == null) return;
+        await EnsureBookAccessAsync(bookId.Value, ct);
 
-        var keepMeta = tree.SecondsSpent > 0 || tree.Grade != null || tree.ChosenSan != null;
-        if (keepMeta)
+        await InUserTransactionAsync(userId, async () =>
         {
-            if (tree.TreeJson.Length == 0) return;     // nichts zu verwerfen
+            var tree = await _db.CalculationTrees
+                .FirstOrDefaultAsync(t => t.UserId == userId && t.BookPuzzleId == bookPuzzleId, ct);
+            if (tree == null) return false;
+            if (tree.TreeJson.Length > 0) tree.UpdatedAt = DateTime.UtcNow;
             tree.TreeJson = string.Empty;
-            tree.UpdatedAt = DateTime.UtcNow;
-        }
-        else
-        {
-            _db.CalculationTrees.Remove(tree);
-        }
-        await _db.SaveChangesAsync(ct);
+            tree.TreeWriteId = writeId;
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
     }
 }

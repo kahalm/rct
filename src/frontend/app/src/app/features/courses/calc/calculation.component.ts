@@ -15,7 +15,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatDialog } from '@angular/material/dialog';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { Color, Key } from 'chessground/types';
-import { Subscription } from 'rxjs';
+import { EMPTY, Subscription, catchError, concatMap, finalize, from, tap } from 'rxjs';
 import { PuzzleBoardComponent } from '../../puzzles/puzzle-board.component';
 import { applyUci, tryFreeMove, tryLoadFen } from '../../puzzles/puzzle-move.util';
 import { VisibilityStopwatch } from '../../puzzles/visibility-stopwatch';
@@ -32,11 +32,12 @@ import {
 import {
   CALC_GRADE_OPTIONS, CALC_MAX_POINTS_PER_POSITION, CalcGrade, CalcReview, CalcReviewPatch,
   applyReviewPatch, emptyReview, formatScore, formatSeconds, gradePoints, isNoopPatch, maxPoints,
-  mergeReviewPatch, newSecondsToken, normalizeGrade, sumPoints, sumSeconds,
+  mergeReviewPatch, newSecondsToken, normalizeGrade, sumPoints, sumSeconds, toReviewBody,
 } from './calc-review.util';
 import {
   CalcBackend, CalcBook, CalcChapterSummary, CalcPosition, CalcPositionListItem, CalcReviewSaved, CalculationService,
 } from './calculation.service';
+import { CalcLeaveCopies, CalcLeaveLedger, CalcReviewLedger, KeepaliveBudget, jsonBytes } from './calc-leave';
 import { LocalCalculationBackend } from './calc-local.backend';
 import { CalcGradeDialogComponent, CalcGradeDialogResult } from './calc-grade-dialog.component';
 import { CalcSettingsDialogComponent } from './calc-settings-dialog.component';
@@ -49,6 +50,14 @@ import {
 import { readCalcNoticeDismissed, writeCalcNoticeDismissed } from './calc-local.util';
 import { AuthService } from '../../../core/auth.service';
 import { ANALYSIS_URL } from '../../../../environments/environment';
+
+/** Eine laufende Speicherung: was unterwegs ist, und ob sie das Entladen der Seite überlebt. */
+interface CalcFlight<T> {
+  value: T;
+  leaving: boolean;
+  writeId?: string;
+  sub?: Subscription;
+}
 
 /** Stellungen EINES Kapitels — die Arbeitseinheit dieses Modus, samt der Kapitel-Summen. */
 export interface CalcPositionGroup {
@@ -440,6 +449,12 @@ export class CalculationComponent implements OnInit, OnDestroy {
    *  einem Stellungswechsel schon ersetzt, ein gescheiterter Save wäre sonst unwiederbringlich weg. */
   private outbox = new Map<number, string | null>();
   private hadStoredTree = false;
+  /** Vorrat für Anfragen, die das Entladen überleben (Bewertungen und Baum teilen ihn). */
+  private readonly keepalive = new KeepaliveBudget();
+  /** Gerätekopien für den Fall, dass beim Verlassen etwas nicht ankommt; ohne Konto keine. */
+  private ledger = new CalcLeaveLedger(null);
+  /** Dasselbe für Zeit, Festlegung und Bewertung. */
+  private reviewLedger = new CalcReviewLedger(null);
   private saveTimer?: ReturnType<typeof setTimeout>;
   private static readonly AUTOSAVE_MS = 1200;
 
@@ -469,6 +484,7 @@ export class CalculationComponent implements OnInit, OnDestroy {
     if (!this.auth?.isLoggedIn && Number.isFinite(this.bookId)) {
       this.localBackend = new LocalCalculationBackend(this.api, this.bookId);
     }
+    this.useLedger();
     this.noticeDismissed = readCalcNoticeDismissed(this.bookId);
     const requested = Number(this.route.snapshot.queryParamMap.get('pos')) || null;
     this.loadBook(requested);
@@ -574,6 +590,7 @@ export class CalculationComponent implements OnInit, OnDestroy {
     this.flushSave();
     this.harvestWatch();     // gemessene Zeit noch abschöpfen …
     this.sendReviews();      // … und mitsamt Wahl/Punkten rausschicken
+    this.keepOpen();         // hier hört niemand mehr zu: was jetzt noch scheitert, holt der nächste Besuch nach
     this.subs.unsubscribe();
   }
 
@@ -591,9 +608,93 @@ export class CalculationComponent implements OnInit, OnDestroy {
         if (this.positions.length === 0) { this.loading = false; return; }
         // Erst das KAPITEL, dann die Stellung darin — der Modus arbeitet ein Kapitel durch.
         this.enterChapter(this.pickChapter(requestedPositionId), requestedPositionId, false);
+        this.recoverOtherCopies();
+        this.recoverReviews();
       },
       error: () => { this.loading = false; this.loadError = true; },
     }));
+  }
+
+  /** Gerätekopien gehören dem Konto, unter dem die Seite geöffnet wurde. */
+  private useLedger(): void {
+    const userId = (this.localOnly ? null : this.auth?.currentUser?.userId) || null;
+    this.ledger = new CalcLeaveLedger(userId ? new CalcLeaveCopies(userId) : null);
+    this.reviewLedger = new CalcReviewLedger(userId);
+  }
+
+  /** Alles, was der Server noch nicht bestätigt hat, auf dem Gerät ablegen; die Bestätigung räumt es wieder weg. */
+  private keepOpen(): void {
+    for (const id of new Set([...this.inFlight.keys(), ...this.outbox.keys()])) {
+      this.ledger.keep(id, this.outbox.has(id) ? this.outbox.get(id)! : this.inFlight.get(id)!.value);
+    }
+    this.keepReviews();
+  }
+
+  private keepReviews(): void {
+    for (const id of new Set([...this.reviewInFlight.keys(), ...this.reviewOutbox.keys()])) this.keepReview(id);
+  }
+
+  /** Kopie dieser Stellung auf den Stand des noch Unbestätigten bringen (nichts offen = weg). */
+  private keepReview(bookPuzzleId: number): void {
+    const flight = this.reviewInFlight.get(bookPuzzleId);
+    const waiting = this.reviewOutbox.get(bookPuzzleId);
+    if (waiting) this.reviewLedger.keep(bookPuzzleId, flight ? mergeReviewPatch(flight.value, waiting) : waiting);
+    else if (flight) this.reviewLedger.keep(bookPuzzleId, flight.value, flight.writeId);
+    else this.reviewLedger.drop(bookPuzzleId);
+  }
+
+  /**
+   * Zeit, Festlegung und Bewertung früherer Besuche nachreichen. Ob sie damals doch ankamen, entscheidet der Server: die Zeit
+   * an ihrer Marke, der Rest am letzten Schreibvorgang. Ohne Antwort bleibt die Kopie liegen.
+   */
+  private recoverReviews(): void {
+    const copies = this.reviewLedger.others().filter(c => this.positions.some(p => p.id === c.bookPuzzleId));
+    this.subs.add(from(copies).pipe(concatMap(c =>
+      this.backend.saveReview(c.bookPuzzleId, c.copy.patch, { writeId: c.copy.writeId, known: c.copy.known }).pipe(
+        tap(res => {
+          this.reviewLedger.forget(c);
+          this.reviewLedger.confirmed(c.bookPuzzleId, res.reviewWriteId ?? null, this.reviewInFlight.get(c.bookPuzzleId)?.writeId);
+          this.applyServerReview(c.bookPuzzleId, res);
+        }),
+        catchError(() => EMPTY),
+      ))).subscribe());
+  }
+
+  /** Gerätekopien der ÜBRIGEN Stellungen dieses Buchs nachreichen (ohne Antwort bleibt die Kopie liegen). */
+  private recoverOtherCopies(): void {
+    const current = this.chapterPositions[this.index]?.id;
+    for (const id of this.ledger.ids()) {
+      if (id === current || !this.positions.some(p => p.id === id)) continue;
+      this.subs.add(this.backend.getPosition(id).subscribe({
+        next: pos => { if (!this.isCurrent(id) && !this.isTreeOpen(id)) this.adoptCopy(pos); },
+        error: () => { /* nächster Besuch */ },
+      }));
+    }
+  }
+
+  /** Gibt es zu dieser Stellung einen Baum, den der Server noch nicht bestätigt hat? */
+  private isTreeOpen(bookPuzzleId: number): boolean {
+    return this.outbox.has(bookPuzzleId) || this.inFlight.has(bookPuzzleId);
+  }
+
+  /** Eine noch nicht angekommene Gerätekopie zum Speichern einreihen und abschicken. */
+  private adoptCopy(pos: CalcPosition): void {
+    const copy = this.ledger.adopt(pos.id, pos.treeJson, pos.treeWriteId ?? null);
+    if (copy === undefined) return;
+    if (copy === null) this.markPositionDone(pos.id, false);
+    this.outbox.set(pos.id, copy);
+    this.sendOutbox();
+  }
+
+  /** Der Baum, der zu einer geladenen Stellung angezeigt wird: der des Servers — außer ein jüngerer eigener ist noch offen. */
+  private openTree(pos: CalcPosition): string | null {
+    if (!this.isTreeOpen(pos.id)) {
+      this.ledger.loaded(pos.id, pos.treeWriteId ?? null);
+      this.adoptCopy(pos);
+    }
+    if (this.outbox.has(pos.id)) return this.outbox.get(pos.id) ?? null;
+    const flight = this.inFlight.get(pos.id);
+    return flight ? flight.value : pos.treeJson;
   }
 
   /**
@@ -635,8 +736,9 @@ export class CalculationComponent implements OnInit, OnDestroy {
     this.loadReview(pos);
     this.startFen = this.buildStartFen(pos);
     this.orientation = whiteToMove(this.startFen) ? 'white' : 'black';
-    const stored = deserializeTree(pos.treeJson, this.startFen);
-    this.hadStoredTree = !!pos.treeJson;
+    const treeJson = this.openTree(pos);
+    const stored = deserializeTree(treeJson, this.startFen);
+    this.hadStoredTree = !!treeJson;
     this.tree = stored ?? createTree(this.startFen);
     this.cursorId = this.tree.rootId;
     this.activeLeafId = this.tree.rootId;
@@ -1018,6 +1120,7 @@ export class CalculationComponent implements OnInit, OnDestroy {
       grade: normalizeGrade(pos.grade !== undefined ? pos.grade : (item?.grade ?? null)),
     };
     this.writeReviewToList(pos.id);
+    if (!this.reviewOutbox.has(pos.id) && !this.reviewInFlight.has(pos.id)) this.reviewLedger.loaded(pos.id, pos.reviewWriteId ?? null);
   }
 
   /**
@@ -1182,13 +1285,13 @@ export class CalculationComponent implements OnInit, OnDestroy {
   // ===== Senden (eigener Endpoint neben dem Baum) ===========================
 
   private reviewOutbox = new Map<number, CalcReviewPatch>();
-  private reviewInFlight = new Set<number>();
+  private reviewInFlight = new Map<number, CalcFlight<CalcReviewPatch>>();
 
   private queueReview(bookPuzzleId: number, patch: CalcReviewPatch): void {
     const merged = mergeReviewPatch(this.reviewOutbox.get(bookPuzzleId) ?? {}, patch);
     if (isNoopPatch(merged)) this.reviewOutbox.delete(bookPuzzleId);
     else this.reviewOutbox.set(bookPuzzleId, merged);
-    this.sendReviews();
+    if (!this.leaving) this.sendReviews();
   }
 
   /** Je Stellung immer nur EINE Anfrage unterwegs — wie beim Baum-Speichern: der Server-Upsert
@@ -1198,33 +1301,45 @@ export class CalculationComponent implements OnInit, OnDestroy {
     for (const [bookPuzzleId, patch] of [...this.reviewOutbox]) {
       if (this.reviewInFlight.has(bookPuzzleId)) continue;
       this.reviewOutbox.delete(bookPuzzleId);
-      this.reviewInFlight.add(bookPuzzleId);
-      this.backend.saveReview(bookPuzzleId, patch).subscribe({
-        next: res => {
-          this.reviewInFlight.delete(bookPuzzleId);
-          this.setLocalSaveFailed(false);
-          this.applyServerReview(bookPuzzleId, res);
-          if (this.reviewOutbox.has(bookPuzzleId)) this.sendReviews();
-        },
-        error: () => {
-          this.reviewInFlight.delete(bookPuzzleId);
-          // Genau diesen Stand wieder einreihen: ein inzwischen aufgelaufener neuerer gewinnt bei
-          // Wahl/Punkten, die Zeit-Deltas addieren sich (gemessene Zeit geht nie verloren).
-          // WICHTIG: `patch` steht vorn, damit SEINE Zeit-Marke erhalten bleibt — der Fehler kann
-          // ein Timeout sein, die Anfrage also angekommen. Mit einer neuen Marke würde der Server
-          // die schon verbuchte Zeit ein zweites Mal addieren.
-          const merged = mergeReviewPatch(patch, this.reviewOutbox.get(bookPuzzleId) ?? {});
-          if (!isNoopPatch(merged)) this.reviewOutbox.set(bookPuzzleId, merged);
-          // Bewusst kein sofortiger Neuversuch (sonst heiße Schleife bei totem Server) —
-          // der nächste Stellungswechsel/Verlassen schickt es mit.
-          // Anonym ist der „Server" der Gerätespeicher: dann ist der Hinweis „liegt nur auf diesem
-          // Gerät" falsch — es liegt gerade nirgends, und das muss stehen bleiben (der Snackbar-
-          // Hinweis ist nach ein paar Sekunden weg).
-          this.setLocalSaveFailed(this.localOnly);
-          this.snackbar.warn(this.translate.instant('calc.review.saveFailed'));
-        },
-      });
+      this.sendReview(bookPuzzleId, patch);
     }
+  }
+
+  /** `release` = belegter `keepalive`-Vorrat: die Seite wird verlassen. */
+  private sendReview(bookPuzzleId: number, patch: CalcReviewPatch, release?: () => void): void {
+    const setsReview = 'grade' in patch || 'chosenSan' in patch || 'chosenUci' in patch;
+    const flight: CalcFlight<CalcReviewPatch> = {
+      value: patch, leaving: !!release, writeId: setsReview ? this.reviewLedger.sent(bookPuzzleId) : undefined,
+    };
+    this.reviewInFlight.set(bookPuzzleId, flight);
+    flight.sub = this.backend.saveReview(bookPuzzleId, patch, { leaving: flight.leaving, writeId: flight.writeId }).pipe(finalize(() => release?.())).subscribe({
+      next: res => {
+        this.reviewInFlight.delete(bookPuzzleId);
+        const settled = this.reviewLedger.confirmed(bookPuzzleId, res?.reviewWriteId ?? null);
+        if (settled && this.reviewLedger.isOwned(bookPuzzleId)) this.keepReview(bookPuzzleId);
+        this.setLocalSaveFailed(false);
+        this.applyServerReview(bookPuzzleId, res);
+        if (this.reviewOutbox.has(bookPuzzleId)) this.sendReviews();
+      },
+      error: () => {
+        this.reviewInFlight.delete(bookPuzzleId);
+        // Genau diesen Stand wieder einreihen: ein inzwischen aufgelaufener neuerer gewinnt bei
+        // Wahl/Punkten, die Zeit-Deltas addieren sich (gemessene Zeit geht nie verloren).
+        // WICHTIG: `patch` steht vorn, damit SEINE Zeit-Marke erhalten bleibt — der Fehler kann
+        // ein Timeout sein, die Anfrage also angekommen. Mit einer neuen Marke würde der Server
+        // die schon verbuchte Zeit ein zweites Mal addieren.
+        const merged = mergeReviewPatch(patch, this.reviewOutbox.get(bookPuzzleId) ?? {});
+        if (!isNoopPatch(merged)) this.reviewOutbox.set(bookPuzzleId, merged);
+        this.keepReview(bookPuzzleId);   // auch auf dem Gerät: bleibt der Server weg, holt es der nächste Besuch nach
+        // Bewusst kein sofortiger Neuversuch (sonst heiße Schleife bei totem Server) —
+        // der nächste Stellungswechsel/Verlassen schickt es mit.
+        // Anonym ist der „Server" der Gerätespeicher: dann ist der Hinweis „liegt nur auf diesem
+        // Gerät" falsch — es liegt gerade nirgends, und das muss stehen bleiben (der Snackbar-
+        // Hinweis ist nach ein paar Sekunden weg).
+        this.setLocalSaveFailed(this.localOnly);
+        this.snackbar.warn(this.translate.instant('calc.review.saveFailed'));
+      },
+    });
   }
 
   /** Antwort des Servers ist die Wahrheit — vor allem bei `secondsSpent` (dort wird addiert). */
@@ -1232,7 +1347,7 @@ export class CalculationComponent implements OnInit, OnDestroy {
     if (!res) return;
     // Ein noch offener Änderungswunsch derselben Stellung gehört NICHT überschrieben — die
     // Server-Antwort kennt ihn noch nicht.
-    const pending = this.reviewOutbox.get(bookPuzzleId);
+    const pending = this.reviewOutbox.get(bookPuzzleId) ?? this.reviewInFlight.get(bookPuzzleId)?.value;
     const item = this.positions.find(p => p.id === bookPuzzleId);
     if (item) {
       if (res.chosenSan !== undefined) item.chosenSan = res.chosenSan;
@@ -1503,22 +1618,27 @@ export class CalculationComponent implements OnInit, OnDestroy {
 
   /** Speichert sofort (Autosave-Timer, Stellungswechsel, Verlassen der Seite). */
   flushSave(): void {
+    this.stageTree();
+    this.sendOutbox();
+  }
+
+  /** Den geänderten Baum der angezeigten Stellung in die Warteschlange legen (noch nicht senden). */
+  private stageTree(): void {
     if (this.dirty && this.position) {
       const bookPuzzleId = this.position.id;
       this.dirty = false;
       // Leerer Baum: gespeicherten Stand verwerfen (nicht „{}" ablegen).
       if (isEmpty(this.tree)) {
         this.markPositionDone(bookPuzzleId, false);
-        if (this.hadStoredTree) { this.hadStoredTree = false; this.outbox.set(bookPuzzleId, null); }
+        if (this.hadStoredTree || this.inFlight.has(bookPuzzleId)) { this.hadStoredTree = false; this.outbox.set(bookPuzzleId, null); }
         // Sonst nur einen noch offenen Stand entwerten: ohne das würde ein zuvor
         // fehlgeschlagener Save (Eintrag liegt noch in der Outbox) den gerade bewusst
         // GELEERTEN Baum beim nächsten Senden doch wieder hochschreiben.
-        else this.outbox.delete(bookPuzzleId);
+        else { this.outbox.delete(bookPuzzleId); this.ledger.drop(bookPuzzleId); }
       } else {
         this.outbox.set(bookPuzzleId, serializeTree(this.tree));
       }
     }
-    this.sendOutbox();
   }
 
   /** Laufende Nummer je Stellung: ein spät scheiternder ALTER Save darf einen inzwischen
@@ -1543,7 +1663,7 @@ export class CalculationComponent implements OnInit, OnDestroy {
    *  gespeichert, ohne dass die Oberfläche etwas davon merkt (Autosave alle 1,2 s, eine langsame
    *  Verbindung genügt). Der jüngere Stand wartet stattdessen in der Outbox und geht raus, sobald
    *  die laufende Anfrage durch ist. */
-  private inFlight = new Set<number>();
+  private inFlight = new Map<number, CalcFlight<string | null>>();
 
   /** Alles Offene rausschicken — auch Stände von Stellungen, die inzwischen verlassen wurden.
    *  Stellungen mit laufender Anfrage bleiben in der Outbox (siehe {@link inFlight}). */
@@ -1552,10 +1672,17 @@ export class CalculationComponent implements OnInit, OnDestroy {
     const pending = [...this.outbox].filter(([bookPuzzleId]) => !this.inFlight.has(bookPuzzleId));
     for (const [bookPuzzleId, json] of pending) {
       this.outbox.delete(bookPuzzleId);
-      this.inFlight.add(bookPuzzleId);
-      const seq = this.nextSeq(bookPuzzleId);
-      if (json === null) this.sendDelete(bookPuzzleId, seq); else this.sendSave(bookPuzzleId, json, seq);
+      this.sendTree(bookPuzzleId, json);
     }
+  }
+
+  /** `release` = belegter `keepalive`-Vorrat: die Seite wird verlassen. */
+  private sendTree(bookPuzzleId: number, json: string | null, release?: () => void): void {
+    const flight: CalcFlight<string | null> = { value: json, leaving: !!release };
+    this.inFlight.set(bookPuzzleId, flight);
+    const options = { leaving: flight.leaving, writeId: this.ledger.sent(bookPuzzleId) };
+    const seq = this.nextSeq(bookPuzzleId);
+    flight.sub = json === null ? this.sendDelete(bookPuzzleId, seq, options, release) : this.sendSave(bookPuzzleId, json, seq, options, release);
   }
 
   /** Antwort da: Slot freigeben. Nach ERFOLG einen inzwischen aufgelaufenen neueren Stand direkt
@@ -1566,10 +1693,11 @@ export class CalculationComponent implements OnInit, OnDestroy {
     if (drain && this.outbox.has(bookPuzzleId)) this.sendOutbox();
   }
 
-  private sendSave(bookPuzzleId: number, json: string, seq: number): void {
+  private sendSave(bookPuzzleId: number, json: string, seq: number, options: { leaving: boolean; writeId: string }, release?: () => void): Subscription {
     if (this.isCurrent(bookPuzzleId)) this.saving = true;
-    this.backend.saveTree(bookPuzzleId, json).subscribe({
+    return this.backend.saveTree(bookPuzzleId, json, options).pipe(finalize(() => release?.())).subscribe({
       next: res => {
+        this.ledger.confirmed(bookPuzzleId, options.writeId, json, this.outbox.has(bookPuzzleId));
         this.setLocalSaveFailed(false);
         if (this.isCurrent(bookPuzzleId)) {
           this.saving = false;
@@ -1590,9 +1718,10 @@ export class CalculationComponent implements OnInit, OnDestroy {
     });
   }
 
-  private sendDelete(bookPuzzleId: number, seq: number): void {
-    this.backend.deleteTree(bookPuzzleId).subscribe({
+  private sendDelete(bookPuzzleId: number, seq: number, options: { leaving: boolean; writeId: string }, release?: () => void): Subscription {
+    return this.backend.deleteTree(bookPuzzleId, options).pipe(finalize(() => release?.())).subscribe({
       next: () => {
+        this.ledger.confirmed(bookPuzzleId, options.writeId, null, this.outbox.has(bookPuzzleId));
         if (this.isCurrent(bookPuzzleId)) this.savedAt = null;
         this.finishSend(bookPuzzleId, true);
       },
@@ -1637,12 +1766,70 @@ export class CalculationComponent implements OnInit, OnDestroy {
    * „anonyme Arbeit geht nicht still verloren"-Pfad. `pagehide` statt `beforeunload`: es feuert
    * auch beim mobilen App-Wechsel und stört keinen bfcache. (Review-Fund 2026-08-09; Endless hat
    * dasselbe Muster längst.) Doppelt-Flush mit ngOnDestroy ist harmlos — leere Outbox, kein Send.
+   *
+   * Angemeldet bricht der Browser normale Anfragen beim Entladen ab: dort gehen sie mit `keepalive` hinaus, und alles liegt
+   * zusätzlich als Gerätekopie bereit (zu groß für `keepalive`, offline, Browser ohne `keepalive`, oder ein älterer Stand
+   * kommt noch hinterher). Der nächste Besuch reicht nach, was nicht ankam.
    */
   @HostListener('window:pagehide')
   onPageHide(): void {
+    this.leaving = !this.localOnly;
     this.harvestWatch();     // gemessene Stellungszeit sichern (Kapitel-Uhr persistiert ohnehin je Sekunde)
-    this.flushSave();        // offenen Baum-Stand raus/lokal schreiben
+    if (this.leaving) {
+      this.clearSaveTimer();
+      this.stageTree();
+      // Bewertungen zuerst: sie sind winzig, ein großer Baum darf ihnen den Platz nicht nehmen.
+      this.leaveReviews();
+      this.leaveTrees();
+      this.leaving = false;
+    }
+    this.flushSave();        // offenen Baum-Stand raus/lokal schreiben (angemeldet: was nicht passte, falls die Seite weiterlebt)
     this.sendReviews();      // Festlegung/Zeit/Bewertung mitschicken
+    this.keepReviews();      // zuletzt: die Kopien sollen genau das enthalten, was jetzt unterwegs ist
+  }
+
+  /** Sammelt gerade nur ein, gesendet wird danach gebündelt (siehe {@link onPageHide}). */
+  private leaving = false;
+
+  /** Unbestätigte Bewertungen/Zeiten: ein laufender Patch geht im neuen auf und behält SEINE Zeit-Marke — kam er doch an,
+   *  rechnet der Server nur die Differenz an. */
+  private leaveReviews(): void {
+    for (const id of new Set([...this.reviewInFlight.keys(), ...this.reviewOutbox.keys()])) {
+      const flight = this.reviewInFlight.get(id);
+      const waiting = this.reviewOutbox.get(id);
+      if (flight?.leaving && !waiting) continue;
+      const patch = flight ? mergeReviewPatch(flight.value, waiting ?? {}) : waiting!;
+      const release = isNoopPatch(patch) ? null : this.keepalive.reserve(jsonBytes(toReviewBody(patch)));
+      if (!release) continue;
+      if (flight?.writeId) this.reviewLedger.overtake(id);
+      flight?.sub?.unsubscribe();
+      this.reviewOutbox.delete(id);
+      this.sendReview(id, patch, release);
+    }
+  }
+
+  private leaveTrees(): void {
+    for (const id of new Set([...this.inFlight.keys(), ...this.outbox.keys()])) {
+      const flight = this.inFlight.get(id);
+      const json = this.outbox.has(id) ? this.outbox.get(id)! : flight!.value;
+      this.ledger.keep(id, json);
+      if (flight?.leaving && flight.value === json) continue;
+      const release = this.keepalive.reserve(json === null ? 0 : jsonBytes({ treeJson: json }));
+      if (!release) continue;
+      if (flight && flight.value !== json) this.ledger.overtake(id);
+      flight?.sub?.unsubscribe();
+      this.outbox.delete(id);
+      this.sendTree(id, json, release);
+    }
+  }
+
+  /** Die Seite kommt aus dem Hintergrund zurück (bfcache): weitermessen und Liegengebliebenes noch einmal schicken. */
+  @HostListener('window:pageshow', ['$event'])
+  onPageShow(event: PageTransitionEvent): void {
+    if (!event.persisted) return;
+    if (this.timerRunning && this.position) this.beginWatch(this.position.id);
+    this.flushSave();
+    this.sendReviews();
   }
 
   @HostListener('document:keydown', ['$event'])

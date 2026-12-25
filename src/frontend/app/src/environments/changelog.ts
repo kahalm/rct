@@ -1,6 +1,6 @@
 // Single-Source der App-Version (Konvention aus RookHub übernommen: environment.ts re-exportiert
 // APP_VERSION von hier; im Changelog nur typografische Anführungszeichen „…" verwenden).
-export const APP_VERSION = '0.12.0';
+export const APP_VERSION = '0.12.1';
 
 export interface ChangelogEntry {
   version: string;
@@ -10,6 +10,10 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '0.12.1', date: '2026-12-25', changes: [
+    { en: 'Closing or reloading the page no longer loses your last moves, your rating or your calculation time, even without a connection.' },
+    { en: 'Release dates of chapters are shown in your local time and stay the same when a chapter is saved.' },
+  ] },
   { version: '0.12.0', date: '2026-12-16', changes: [
     { en: 'If your account is connected to RookHub, your calculation time here now counts as training time there. Only the seconds per day are sent, no positions, moves or ratings. Watching the breakdown videos does not count.' },
   ] },

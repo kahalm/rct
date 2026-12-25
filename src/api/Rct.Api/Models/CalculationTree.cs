@@ -34,6 +34,20 @@ public class CalculationTree
     public string TreeJson { get; set; } = string.Empty;
 
     /// <summary>
+    /// Kennung des letzten Schreibvorgangs am Baum (Speichern ODER Verwerfen), vom Client vergeben, sonst vom Server.
+    /// <c>null</c> = seit es sie gibt nie geschrieben. Daran erkennt ein Gerät mit einer noch nicht bestätigten Kopie, ob sie
+    /// ankam oder ob der Server seither weiter ist — der Inhalt sagt das nicht, er kann nach mehreren Änderungen wieder
+    /// derselbe sein. Bewertung/Zeit fassen sie nicht an.
+    /// </summary>
+    [MaxLength(64)]
+    public string? TreeWriteId { get; set; }
+
+    /// <summary>Dasselbe für Festlegung und Bewertung (<see cref="ChosenSan"/>, <see cref="Grade"/>); reine Zeitmeldungen
+    /// fassen sie nicht an.</summary>
+    [MaxLength(64)]
+    public string? ReviewWriteId { get; set; }
+
+    /// <summary>
     /// Zug, auf den sich der Nutzer festgelegt hat, in SAN (z. B. „Nd5") — immer ein ERSTER Zug
     /// (Kind der Baumwurzel), höchstens einer je Stellung. <c>null</c> = keine Festlegung.
     /// <para>Bewusst eine eigene Spalte statt im opaken <see cref="TreeJson"/> vergraben: nur so
@@ -72,6 +86,13 @@ public class CalculationTree
     /// oder komplett anrechnen (Doppelzählung).
     /// </summary>
     public int SecondsTokenApplied { get; set; }
+
+    /// <summary>
+    /// Die Marken VOR <see cref="SecondsToken"/> samt der darunter verbuchten Sekunden (JSON, älteste zuerst, höchstens
+    /// <c>CalculationService.MaxSecondsTokenLog</c>). So zählt auch eine Meldung nur einmal, die erst nach einer neueren
+    /// wiederholt wird — etwa weil sie bis zum nächsten Besuch auf dem Gerät lag.
+    /// </summary>
+    public string? SecondsTokenLog { get; set; }
 
     /// <summary>
     /// Selbstbewertung als benannte STUFE (<see cref="CalculationGrade"/>, 0..4), vergeben NACHDEM

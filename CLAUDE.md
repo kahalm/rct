@@ -80,6 +80,17 @@ Breakdown-Video: https://www.youtube.com/watch?v=EgDwm7AOLTg (`CalculationServic
   Ein gemeldeter Tag geht nie an ein anderes RookHub-Konto. Lehnt RookHub ein Konto ab, bleibt sein Tag offen (neuer Versuch nach 1 h).
 - Übertragen werden nur Konto-Nummer, Tag und Sekunden. Das Ansehen der Review-Videos wird nicht gemessen.
 
+## Speichern beim Verlassen der Seite
+
+- `pagehide` schickt Offenes mit `keepalive` (HttpClient mit `withFetch`; gemeinsamer Vorrat unter der 64-KB-Grenze, Bewertung vor Baum)
+  und legt es zusätzlich je Konto im Gerätespeicher ab (`calc-leave.ts`: `rct_calc_unload_*` Baum, `rct_calc_review_*` Zeit, Festlegung,
+  Bewertung). Auch eine gescheiterte Meldung und Offenes beim Verlassen des Trainers liegen dort. Bestätigt = Kopie weg; sonst reicht der
+  nächste Besuch des Buchs sie nach. Ohne Konto gibt es keine Kopien (dort IST der Gerätespeicher das Ziel).
+- Ob eine Kopie schon ankam, sagt nie der Inhalt, sondern die Kennung des letzten Schreibvorgangs: `CalculationTrees.TreeWriteId` (Client
+  vergleicht) und `ReviewWriteId` (Server vergleicht über `KnownReviewWriteIds`). Steht der Server auf einem anderen Stand, gewinnt er.
+- Zeit zählt je Marke nur einmal, auch wenn sie nach neueren kommt: `SecondsTokenLog` hält die letzten 50 Marken je Stellung.
+- „Baum verwerfen" lässt die Zeile mit leerem Baum stehen (sonst ginge die Kennung verloren).
+
 ## Guidelines-Text (Trial-Erklärseite)
 
 > **The Goal:** Train your decision-making under pressure.

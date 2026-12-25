@@ -194,6 +194,10 @@ namespace Rct.Api.Migrations
                     b.Property<int?>("Grade")
                         .HasColumnType("int");
 
+                    b.Property<string>("ReviewWriteId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
                     b.Property<int>("SecondsSpent")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
@@ -208,9 +212,16 @@ namespace Rct.Api.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(0);
 
+                    b.Property<string>("SecondsTokenLog")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("TreeJson")
                         .IsRequired()
                         .HasColumnType("LONGTEXT");
+
+                    b.Property<string>("TreeWriteId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("datetime(6)");
